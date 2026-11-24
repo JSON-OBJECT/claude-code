@@ -274,7 +274,10 @@ def names_in(home, text):
 def add_name(home, name, variant=None, kind="name"):
     f = home / "brain" / "names.tsv"; f.parent.mkdir(parents=True, exist_ok=True)
     variant = variant or name
-    if any(r[0] == name and squeeze(r[1]) == squeeze(variant) for r in names_of(home)): return False
+    if any(r[0] == name and squeeze(r[1]) == squeeze(variant) for r in names_of(home)):
+        if kind != "box" or any(r[0] == name and r[2] == "box" for r in names_of(home)): return False
+        rows = [l for l in f.read_text(encoding="utf-8").splitlines() if l.startswith("#") or [c.strip() for c in l.split("\t")][:1] != [name]]   # a name becomes a box
+        f.write_text("\n".join(rows + [f"{name}\t{name}\tbox"]) + "\n", encoding="utf-8"); return True
     if not f.exists(): f.write_text("# name\tspelling\tkind (name | stt | renamed)\n", encoding="utf-8")
     with open(f, "a", encoding="utf-8") as h: h.write(f"{name}\t{variant}\t{kind}\n")
     return True
