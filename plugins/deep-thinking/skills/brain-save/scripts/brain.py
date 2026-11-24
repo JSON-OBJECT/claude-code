@@ -16,11 +16,13 @@ HOME is the repository root. Everything lives in HOME/brain/ and HOME/desk.md, a
   brain.py recall  <home> "<utterance>"          earlier records an utterance touches, a fixed number per tier
   brain.py find    <home> [--theme N] [--kind K] [--status S] ["<words>" ...]
   brain.py show    <home> <no> [<no> ...]
+  brain.py sheet   <home> <name>                 one page of a theme: every record that reaches it, under the owner's own boxes
   brain.py record  <home> "<owner's words from an earlier turn>" [--reach NAME ...] [--kind K] [--status S]
                                                  an earlier utterance becomes a record, or gains a name — the owner never repeats
   brain.py keep    <home> --to <no> [--status settled|tentative|noted] [--kind K] [--title T] [--reach NAME ...]
                    [--reject "<owner's words in the record>" --why "<owner's words>"]
-  brain.py name    <home> <name> [<variant> [stt|renamed|name|drop]]   a theme's name, or one more spelling of it; drop takes a spelling off
+  brain.py name    <home> <name> [<variant> [stt|renamed|name|box|drop]]   a theme's name, or one more spelling of it; drop takes a spelling off;
+                                                 box is a heading of the owner's inside a theme: given with --reach, never caught from words
   brain.py lexicon <home>                        the owner's names, how many records each has
   brain.py desk    <home> show | rule "<owner's words>" | task "<owner's words>" [--on YYYY-MM-DD] | done <n>
                                                  a task with a day is raised when a session opens on or after that day
@@ -41,7 +43,7 @@ RECORD  brain/<theme>/<YYYY-MM>.md
         - **Taken (assistant's · s:<session> t:<turn>)**:   an answer the owner accepted, in full, as a quote block
         - **Asked (assistant's)**: the answer's last open question
         - **Rejected (<stamp>)**: 「what the owner took back」 — 「why, in their words」
-NAMES   brain/names.tsv           name <TAB> spelling <TAB> name | stt | renamed
+NAMES   brain/names.tsv           name <TAB> spelling <TAB> name | stt | renamed | box
 LOCALE  brain/locale.json         the owner's signal words; English defaults below. Written once at setup.
 TIERS   owner's words > taken answer > unreacted answer. A tier sets how many places a line may fill in a recall
         (locale "slots", default 4 / 2 / 1). It is never a score weight.
@@ -230,6 +232,12 @@ def put(home, rec):
     write_file(f, recs)
 
 
+def home_of(home, reach):
+    """The folder a record lives in: its first name that is a theme, never a box."""
+    box = {r[0] for r in names_of(home) if r[2] == "box"}
+    return home / "brain" / theme_dir(next((n for n in reach if n not in box), L["thoughts_file"]))
+
+
 def theme_dir(name):
     s = re.sub(r"[\\/:*?\"<>|\x00-\x1f]", "", unicodedata.normalize("NFC", name)).strip().replace(" ", "-") or L["thoughts_file"]
     return s + "_" if s in RESERVED else s
@@ -248,7 +256,7 @@ def names_of(home):
 def names_in(home, text):
     """Names an utterance carries, spaces ignored, longest spelling matched first, the name said most listed first; a dictation spelling counts as its name.
     Returns (names, lineage): lineage adds the names each was renamed from or to."""
-    rows = names_of(home); flat = squeeze(text); hits = []
+    rows = [r for r in names_of(home) if r[2] != "box"]; flat = squeeze(text); hits = []
     spell = [(r[0], r[0]) for r in rows] + [(r[1], r[0]) for r in rows]
     for sp, nm in sorted(set(spell), key=lambda x: -len(squeeze(x[0]))):
         k = squeeze(sp); at = flat.find(k) if k else -1
@@ -683,7 +691,7 @@ def land(home, raw):
     coined = [nm for nm in coined if not any(squeeze(nm) in k and k != squeeze(nm) and k in flat for k in known)]   # a known name said in full is not coined again cut short
     for nm in coined:
         if add_name(home, nm): gather(home, nm)
-    said_names, _ = names_in(home, words); owned = {r[0] for r in names_of(home)}
+    said_names, _ = names_in(home, words); owned = {r[0] for r in names_of(home)}; boxes = {r[0] for r in names_of(home) if r[2] == "box"}
     firmness = lambda x: "tentative" if has(x, L["tentative_signals"]) else "settled" if has(x, L["settled_signals"]) else "noted"
     follows = list(dict.fromkeys(([s["last"]] if s.get("last") else []) + [n for n in s.get("recalled", [])]))
     no = max([r["no"] for r in recs] or [0])
@@ -692,13 +700,14 @@ def land(home, raw):
         if len(title) > 80: title = title_of(title)             # a stretch too long to head a record: its kind and firmness still count
         told = [n for n in (h.get("reach") or []) if n in owned] if h else []                # the session's filing counts only for a name the owner has
         reach = list(dict.fromkeys(told + (names_in(home, title)[0] if h else []) + said_names))      # then the name its title carries
-        if not reach and last and last["reach"]: reach = [last["reach"][0]]                   # a turn that names nothing stays under the theme the session was on
+        if not [n for n in reach if n not in boxes] and last and last["file"].parent.name != theme_dir(L["thoughts_file"]):
+            reach += [n for n in last["reach"] if n not in boxes][:1]                   # a turn that names nothing stays under the theme the session was on
         no += 1
         rec = {"no": no, "head": title, "said": [(first, sid, turn, words)], "kind": h.get("kind") if h and h.get("kind") in KINDS else "",
                "status": h["status"] if h and h.get("status") in STATUSES else firmness(title if len(points) > 1 else words),   # the session heard how firm it was; one point of several is read from its own words
                "reach": reach, "follows": follows, "taken": [[(sid, turn - 1), prev[1].splitlines()]] if took and not i else [],
                "asked": "" if i else last_question(ans), "rejected": [],
-               "file": home / "brain" / theme_dir(reach[0] if reach else L["thoughts_file"]) / f"{first[:7]}.md"}
+               "file": home_of(home, reach) / f"{first[:7]}.md"}
         put(home, rec); print(f"record {no}", file=sys.stderr)
     s["last"] = no; save_state(home, st); build_index(home)
 
@@ -846,6 +855,23 @@ def find(home, rest):
         print(f"{r['no']} | {r['file'].parent.name} | {r['said'][0][0] if r['said'] else ''} | {r['status']}{' · ' + r['kind'] if r['kind'] else ''} | {r['head']}")
 
 
+def sheet(home, name):
+    """One page of a theme, by the script: every record that reaches the name, grouped under the owner's boxes. Nothing is chosen."""
+    box = [r[0] for r in names_of(home) if r[2] == "box"]
+    recs = [r for r in sorted(records(home), key=lambda r: r["no"]) if name in r["reach"] or r["file"].parent.name == theme_dir(name)]
+    if not recs: print(f"sheet: no record reaches \u300c{name}\u300d"); return
+    days = sorted(r["said"][0][0][:10] for r in recs if r["said"])
+    print(f"# {name} — {len(recs)} record(s), {days[0]} to {days[-1]}. Every line is the owner's own words; show them all, the tentative ones marked.")
+    line = lambda r: (f"- {r['no']} ({' · '.join(x for x in (r['said'][0][0][:10] if r['said'] else '', r['status'], r['kind']) if x)}) \u300c{r['head']}\u300d"
+                      + (f"  [took back: {len(r['rejected'])}]" if r["rejected"] else ""))
+    groups = {}
+    for r in recs: groups.setdefault(next((b for b in box if b in r["reach"]), ""), []).append(r)
+    for b in [x for x in box if x in groups] + ([""] if "" in groups else []):
+        print(f"\n## {b or '(in no box)'}"); print("\n".join(line(r) for r in groups[b]))
+    tasks = [(w, d, x) for w, d, x in tasks_of(home) if name in names_in(home, x)[0]]
+    if tasks: print("\n## open tasks that name it\n" + "\n".join(f"- ({w}{' · for ' + d if d else ''}) \u300c{x}\u300d" for w, d, x in tasks))
+
+
 def keep(home, rest):
     no = int(opt(rest, "--to") or 0); rec = next((r for r in records(home) if r["no"] == no), None)
     if not rec: sys.exit(f"keep: no record {no}")
@@ -868,9 +894,9 @@ def keep(home, rest):
         if not within(rj, text): sys.exit("keep: --reject is words from this record")
         if why and not any(within(why, x[4]) for x in log_lines(home)): sys.exit("keep: --why is the owner's own words from the log")
         rec["rejected"].append(f"- **Rejected ({now()})**: 「{rj}」" + (f" — 「{why}」" if why else ""))
-    if rec["reach"] and rec["file"].parent.name == theme_dir(L["thoughts_file"]):   # its first name: the record moves under that theme
+    if rec["file"].parent.name == theme_dir(L["thoughts_file"]) and home_of(home, rec["reach"]) != rec["file"].parent:   # its first name: the record moves under that theme
         old = rec["file"]; write_file(old, [r for r in parse(old) if r["no"] != no])
-        rec["file"] = home / "brain" / theme_dir(rec["reach"][0]) / old.name
+        rec["file"] = home_of(home, rec["reach"]) / old.name
     put(home, rec); st = state(home); st["touched"] = no; save_state(home, st)
     build_index(home); print(f"record {no} kept")
 
@@ -894,7 +920,7 @@ def record(home, rest):
     rec = {"no": max([r["no"] for r in recs] or [0]) + 1, "head": words if len(words) <= 60 else title_of(text), "said": [(f"{day} {hm}", sid, turn, text)],
            "kind": kind or "", "status": status or ("tentative" if has(text, L["tentative_signals"]) else "settled" if has(text, L["settled_signals"]) else "noted"),
            "reach": reach, "follows": [], "taken": [], "asked": "", "rejected": [],
-           "file": home / "brain" / theme_dir(reach[0] if reach else L["thoughts_file"]) / f"{day[:7]}.md"}
+           "file": home_of(home, reach) / f"{day[:7]}.md"}
     put(home, rec); build_index(home); print(f"record {rec['no']} made from what the owner said on {day} {hm}")
 
 
@@ -986,6 +1012,7 @@ def main():
     elif cmd == "show":
         recs = {r["no"]: r for r in records(home)}
         for n in rest: print(render(recs[int(n)]) if n.isdigit() and int(n) in recs else f"(no record {n})")
+    elif cmd == "sheet": sheet(home, " ".join(rest)) if rest else sys.exit("sheet: <name>")
     elif cmd == "keep": keep(home, rest)
     elif cmd == "record": record(home, rest)
     elif cmd == "title":
@@ -1002,9 +1029,9 @@ def main():
             keep_rows = [l for l in rows if l.startswith("#") or not gone(l)]
             if len(keep_rows) != len(rows): f.write_text("\n".join(keep_rows) + "\n", encoding="utf-8"); build_index(home)
             print("name: taken off" if len(keep_rows) != len(rows) else "name: nothing to take off"); return
-        if kind not in ("name", "stt", "renamed"): sys.exit("name: kind is name, stt or renamed")
+        if kind not in ("name", "stt", "renamed", "box"): sys.exit("name: kind is name, stt, renamed, box or drop")
         print("name: kept" if add_name(home, rest[0], rest[1] if len(rest) > 1 else None, kind) else "name: already there")
-        n = gather(home, rest[0]); build_index(home)
+        n = gather(home, rest[0]) if kind != "box" else 0; build_index(home)
         if n: print(f"name: {n} earlier record(s) that carry it are now under it")
     elif cmd == "lexicon": print("\n".join(lexicon_lines(home)) or "(no names yet)")
     elif cmd == "desk": desk(home, rest)

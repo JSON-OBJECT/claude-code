@@ -15,8 +15,9 @@ Engine: `python3 -I scripts/brain.py` in the repository. Read-only here: change 
 
 1. The hook already put recalled lines above the owner's words. Start from them.
 2. Search again in other words before concluding anything: `recall . "<other wording>"`, `find . "<a|b>"` (alternatives with `|`), `find . --theme "<name>"`, `--status tentative`, `--kind decision`. Try the owner's name for it, a dictation spelling, and the plain words.
-3. `show . <no>` for the full record: every Said line, a taken answer, what was rejected.
-4. Answer.
+3. "Show me <name> as one page" / "where does <name> stand": `sheet . "<name>"` — every record of the theme under the owner's boxes. Show all of it; choosing a few loses the one they wanted.
+4. `show . <no>` for the full record: every Said line, a taken answer, what was rejected.
+5. Answer.
 
 ## Whose words
 
