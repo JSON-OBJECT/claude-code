@@ -23,6 +23,7 @@ Engine: `python3 -I scripts/brain.py` in the repository (`--help` for every comm
 | "I never said that name, take it out" | `name . "<name>" "<that spelling>" drop` |
 | "when I bring up X, bring this back" | `desk . task "<their exact words>"` — open tasks return above every turn |
 | "it used to be X, now it's Y" | `name . "<Y>" "<X>" renamed` |
+| "that does not belong under …" | `keep . --to <no> --unreach "<name>"` (and `--reach "<right name>"`) |
 | "I take that back, because …" | `keep . --to <no> --reject "<words in the record>" --why "<their reason, their words>"` |
 | a better title | `keep . --to <no> --title "<a stretch of the record's own words>"` |
 | "call me …", "keep answers short" | `desk . rule "<their exact words>"` |
@@ -30,7 +31,7 @@ Engine: `python3 -I scripts/brain.py` in the repository (`--help` for every comm
 | "ask me on the 1st" / "bring it back in two weeks" | `desk . task "<their exact words>" --on YYYY-MM-DD` — raised when a session opens on or after that day; after `desk . done <n>` of a repeating one, keep the next day the same way |
 | "delete that" / "off the record" | nothing: the hook did it. Say once per session that git history still holds it |
 
-A turn in which `keep --to` ran joins that record; it does not become a second one.
+A turn in which `keep --to` ran joins that record; it does not become a second one. Every command prints what it did: report that, and nothing it did not print.
 
 ## Rules of a rule
 

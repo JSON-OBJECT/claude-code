@@ -9,9 +9,9 @@ HOME is the repository root. Everything lives in HOME/brain/ and HOME/desk.md, a
   brain.py autosave <home>                       Stop: commit brain/ and desk.md, rebase on the remote branch, push to it
   brain.py auto    SessionStart|UserPromptSubmit|Stop < hook-input   plugin hooks: act only where brain/ exists
   brain.py title   <home> "<owner's words>" [--kind decision|fact|insight|todo] [--status settled|tentative] [--reach NAME] [--name "<bare name>"]
-                                                 a point of this turn, verbatim (fillers may be left out); once for each point
-                                                 the owner wants kept — each becomes a record; --reach files it under one of
-                                                 the owner's names its words do not carry; --name sets a name just coined
+                                                 a point of this turn, verbatim (fillers may be left out): written as a record at
+                                                 once, and the line it kept is printed. --reach files it under one of the owner's
+                                                 names its words do not carry; --name sets a name just coined
   brain.py pass    <home>                        this turn only asks what was said before: it stays in the log, no record
   brain.py recall  <home> "<utterance>"          earlier records an utterance touches, a fixed number per tier
   brain.py find    <home> [--theme N] [--kind K] [--status S] ["<words>" ...]
@@ -19,7 +19,7 @@ HOME is the repository root. Everything lives in HOME/brain/ and HOME/desk.md, a
   brain.py sheet   <home> <name>                 one page of a theme: every record that reaches it, under the owner's own boxes
   brain.py record  <home> "<owner's words from an earlier turn>" [--reach NAME ...] [--kind K] [--status S]
                                                  an earlier utterance becomes a record, or gains a name — the owner never repeats
-  brain.py keep    <home> --to <no> [--status settled|tentative|noted] [--kind K] [--title T] [--reach NAME ...]
+  brain.py keep    <home> --to <no> [--status settled|tentative|noted] [--kind K] [--title T] [--reach NAME ...] [--unreach NAME ...]
                    [--reject "<owner's words in the record>" --why "<owner's words>"]
   brain.py name    <home> <name> [<variant> [stt|renamed|name|box|drop]]   a theme's name, or one more spelling of it; drop takes a spelling off;
                                                  box is a heading of the owner's inside a theme: given with --reach, never caught from words
@@ -253,18 +253,22 @@ def names_of(home):
     return out
 
 
-def names_in(home, text):
-    """Names an utterance carries, spaces ignored, longest spelling matched first, the name said most listed first; a dictation spelling counts as its name.
-    Returns (names, lineage): lineage adds the names each was renamed from or to."""
-    rows = [r for r in names_of(home) if r[2] != "box"]; flat = squeeze(text); hits = []
+def name_hits(home, text):
+    """{name: (times said, where first)} for the names an utterance carries; spaces ignored, longest spelling matched first,
+    a dictation spelling counts as its name, a box is never caught from words."""
+    rows = [r for r in names_of(home) if r[2] != "box"]; flat = squeeze(text); out = {}
     spell = [(r[0], r[0]) for r in rows] + [(r[1], r[0]) for r in rows]
     for sp, nm in sorted(set(spell), key=lambda x: -len(squeeze(x[0]))):
         k = squeeze(sp); at = flat.find(k) if k else -1
         if at >= 0:
-            hits.append((nm, flat.count(k), at)); flat = flat.replace(k, "\0" * len(k))
-    count = {}; first = {}
-    for nm, n, at in hits: count[nm] = count.get(nm, 0) + n; first[nm] = min(first.get(nm, at), at)
-    found = sorted(count, key=lambda nm: (-count[nm], first[nm]))                  # the name said most, then the one said first
+            n, first = out.get(nm, (0, at)); out[nm] = (n + flat.count(k), min(first, at)); flat = flat.replace(k, "\0" * len(k))
+    return out
+
+
+def names_in(home, text):
+    """(names, lineage): the names an utterance carries, the one said most first; lineage adds the names each was renamed from or to."""
+    hits = name_hits(home, text); rows = names_of(home)
+    found = sorted(hits, key=lambda nm: (-hits[nm][0], hits[nm][1]))
     line = set(found)
     for _ in range(3):
         line |= {r[1] for r in rows if r[2] == "renamed" and r[0] in line} | {r[0] for r in rows if r[2] == "renamed" and r[1] in line}
@@ -559,7 +563,7 @@ def hook(home, raw):
     except Exception: inp = {}
     text = clean_prompt(inp.get("prompt")); sid = sid_of(inp)
     if not text: return
-    st = state(home); s = st.setdefault("sessions", {}).setdefault(sid, {"turn": 0}); s["turn"] += 1; st.pop("hints", None)
+    st = state(home); s = st.setdefault("sessions", {}).setdefault(sid, {"turn": 0}); s["turn"] += 1; st["now"] = [sid, s["turn"]]
     if has(text, L["forget_phrases"]):
         gone = forget_last(home, sid, st)
         s["off"] = s["turn"]; save_state(home, st)
@@ -573,10 +577,11 @@ def hook(home, raw):
     st.pop("touched", None); st.pop("pass", None)
     print("brain: answer the person, in the owner's language, not the filing — no record numbers, statuses, files or commands, and nothing about when a turn is written.")
     if len(squeeze(text)) >= int(L["min_chars"]) and not (len(text) <= int(L["chat_max_chars"]) and has(text, L["chat_phrases"])):
-        print("brain: before answering, say what this turn holds — brain.py title <home> \"<a stretch of their words>\" [--kind decision|fact|insight|todo] "
+        print("brain: before answering, keep what this turn holds — brain.py title <home> \"<a stretch of their words>\" [--kind decision|fact|insight|todo] "
               "[--status settled|tentative]. The stretch is the one sentence that carries the thought, a line short enough to head a note; its reasons and its details need no title of their own. "
               "A second title only for a separate subject or a different firmness — several sentences about one subject are one title. "
               "Add --reach \"<one of their names>\" when the point belongs under a name its own words do not carry. "
+              "It is written at once and prints the line it kept: show the owner that line, and report nothing a command did not print. "
               "Or brain.py pass <home> when they only ask what they said before.")
     for nm in coined_in(text):
         print(f"brain: the owner is naming something — the pattern caught \u300c{nm}\u300d. Use that name from this answer on. If an ending is glued to it or "
@@ -652,22 +657,26 @@ def land(home, raw):
         d = home / "brain" / "answers"; d.mkdir(parents=True, exist_ok=True)
         with open(d / f"{day}.md", "a", encoding="utf-8") as f:
             f.write(f"## ({hm}) s:{sid} t:{turn}\n" + "\n".join((("> " + l) if l.strip() else ">") for l in ans.splitlines()) + "\n\n")
-    hints = [h for h in (st.pop("hints", None) or []) if isinstance(h, dict)]
     if not said: save_state(home, st); return
     words = " ".join(x[4] for x in said); flat = squeeze(words); first = f"{said[0][0]} {said[0][1]}"
+    prev = answers(home).get((sid, turn - 1)); took = bool(prev and prev[1] and adopts(words))
+    recs = records(home); last = next((r for r in recs if r["no"] == s.get("last")), None)
+    mine = [r for r in recs if any(x[1] == sid and x[2] == turn for x in r["said"])]
+    if mine:                                               # the session named this turn's points: they are records already
+        st.pop("touched", None); st.pop("pass", None); m = mine[0]
+        if took and not m["taken"]: m["taken"].append([(sid, turn - 1), prev[1].splitlines()])
+        if not m["asked"]: m["asked"] = last_question(ans)
+        put(home, m); s["last"] = mine[-1]["no"]; save_state(home, st); build_index(home); return
     is_chat = len(words) <= int(L["chat_max_chars"]) and has(words, L["chat_phrases"])
     bare = re.sub(r"https?://\S+|(?:^|\s)~?/[\w.\-]+/[\w.\-/]+", " ", words)
     is_path = bare != words and len(squeeze(bare)) < int(L["min_chars"]) * 3            # a path with a few words: an instruction, not a thought
     tail = squeeze(words).rstrip("?!.")
-    points = [h for h in hints if len((h.get("title") or "").strip()) >= 2 and within(h["title"], words)]   # only the owner's own words count
-    asks = bool(s.get("recalled")) and not points and (words.rstrip().endswith(("?", "\uff1f")) or any(squeeze(e).rstrip("?") and tail.endswith(squeeze(e).rstrip("?")) for e in L["question_endings"]))
-    prev = answers(home).get((sid, turn - 1)); took = bool(prev and prev[1] and adopts(words))
+    asks = bool(s.get("recalled")) and (words.rstrip().endswith(("?", "\uff1f")) or any(squeeze(e).rstrip("?") and tail.endswith(squeeze(e).rstrip("?")) for e in L["question_endings"]))
     rest = flat
     for x in sorted(L["adopt_phrases"], key=len, reverse=True): rest = rest.replace(squeeze(x), "")
     only_yes = took and len(rest) < int(L["min_chars"])
-    recs = records(home); last = next((r for r in recs if r["no"] == s.get("last")), None)
     touched = next((r for r in recs if r["no"] == st.get("touched")), None)
-    if touched and not only_yes and len(flat) < int(L["min_chars"]) * 3 and not points:   # a short turn that refined a record joins it
+    if touched and not only_yes and len(flat) < int(L["min_chars"]) * 3:   # a short turn that refined a record joins it
         st.pop("touched", None)
         if not any(x[1] == sid and x[2] == turn for x in touched["said"]): touched["said"].append((first, sid, turn, words))
         put(home, touched); s["last"] = touched["no"]; save_state(home, st); build_index(home); return
@@ -684,35 +693,71 @@ def land(home, raw):
     firm = len(flat) >= int(L["short_chars"]) and has(words, L["settled_signals"])      # "we cancelled it": short, and still a decision
     if not only_yes and (is_chat or is_path or asks or has(words, L["memory_phrases"]) or (len(flat) < int(L["min_chars"]) and not firm)):
         save_state(home, st); build_index(home); return
-    mine = [r for r in recs if any(x[1] == sid and x[2] == turn for x in r["said"])]
-    if mine and not took:                                  # the session already made records of this turn's words
-        points = [h for h in points if not any(squeeze(h["title"]) == squeeze(r["head"]) for r in mine)]
-        if not points: s["last"] = mine[-1]["no"]; save_state(home, st); build_index(home); return
-    coined = coined_in(words); given = next(((h.get("name") or "").strip() for h in hints if (h.get("name") or "").strip()), "")
-    if coined and 1 < len(given) <= 30 and squeeze(given) in flat: coined = [given]   # the session's reading of the name, when it is in the owner's words
+    coin(home, words)
+    rec = make(home, s, sid, turn, first, words)           # the session named no point: the turn itself is the record
+    if took: rec["taken"] = [[(sid, turn - 1), prev[1].splitlines()]]
+    rec["asked"] = last_question(ans)
+    put(home, rec); s["last"] = rec["no"]; save_state(home, st); build_index(home)
+    print(f"record {rec['no']}", file=sys.stderr)
+
+
+def firmness(x):
+    return "tentative" if has(x, L["tentative_signals"]) else "settled" if has(x, L["settled_signals"]) else "noted"
+
+
+def coin(home, words, given=""):
+    """Names the owner coins in these words go on the names list; the session's bare reading wins when it is in their words."""
+    flat = squeeze(words); coined = coined_in(words)
+    if coined and 1 < len(given) <= 30 and squeeze(given) in flat: coined = [given]
     known = [squeeze(r[0]) for r in names_of(home)]
     coined = [nm for nm in coined if not any(squeeze(nm) in k and k != squeeze(nm) and k in flat for k in known)]   # a known name said in full is not coined again cut short
     for nm in coined:
         if add_name(home, nm): gather(home, nm)
-    said_names, _ = names_in(home, words); owned = {r[0] for r in names_of(home)}; boxes = {r[0] for r in names_of(home) if r[2] == "box"}
-    firmness = lambda x: "tentative" if has(x, L["tentative_signals"]) else "settled" if has(x, L["settled_signals"]) else "noted"
+
+
+def make(home, s, sid, turn, first, words, h=None):
+    """One record of this turn, not yet written: a point the session named (h), or the turn itself."""
+    recs = records(home); last = next((r for r in recs if r["no"] == s.get("last")), None)
+    mine = [r for r in recs if any(x[1] == sid and x[2] == turn for x in r["said"])]
+    rows = names_of(home); owned = {r[0] for r in rows}; boxes = {r[0] for r in rows if r[2] == "box"}
+    hits = name_hits(home, words); said_names = sorted(hits, key=lambda n: (-hits[n][0], hits[n][1]))
+    on = [n for n in (last["reach"] if last and last["file"].parent.name != theme_dir(L["thoughts_file"]) else []) if n not in boxes][:1]
+    if h:
+        title = h["title"].strip()
+        if len(title) > 80: title = title_of(title)        # a stretch too long to head a record: its kind and firmness still count
+        reach = list(dict.fromkeys([n for n in (h.get("reach") or []) if n in owned] + names_in(home, title)[0]))   # the session's filing, then the name its title carries
+        if not [n for n in reach if n not in boxes]:       # no name of its own: the one name the turn says, else the theme the session was on, else a name said clearly most
+            top = [n for n in said_names if len(said_names) == 1 or hits[n][0] > max(hits[x][0] for x in said_names if x != n)]
+            reach += said_names if len(said_names) == 1 else on or top[:1]
+        own = firmness(title)
+        status = h["status"] if h.get("status") in STATUSES else own if mine or own != "noted" else firmness(words)   # one point of several is read from its own words
+    else:
+        title = title_of(max(words.split("\n"), key=len)); reach = said_names or on; status = firmness(words)
     follows = list(dict.fromkeys(([s["last"]] if s.get("last") else []) + [n for n in s.get("recalled", [])]))
-    no = max([r["no"] for r in recs] or [0])
-    for i, h in enumerate(points[:int(L["points_max"])] or [None]):               # one record for each point the session named, else one for the turn
-        title = h["title"].strip() if h else title_of(max(said, key=lambda x: len(x[4]))[4])
-        if len(title) > 80: title = title_of(title)             # a stretch too long to head a record: its kind and firmness still count
-        told = [n for n in (h.get("reach") or []) if n in owned] if h else []                # the session's filing counts only for a name the owner has
-        reach = list(dict.fromkeys(told + (names_in(home, title)[0] if h else []) + said_names))      # then the name its title carries
-        if not [n for n in reach if n not in boxes] and last and last["file"].parent.name != theme_dir(L["thoughts_file"]):
-            reach += [n for n in last["reach"] if n not in boxes][:1]                   # a turn that names nothing stays under the theme the session was on
-        no += 1
-        rec = {"no": no, "head": title, "said": [(first, sid, turn, words)], "kind": h.get("kind") if h and h.get("kind") in KINDS else "",
-               "status": h["status"] if h and h.get("status") in STATUSES else firmness(title if len(points) > 1 else words),   # the session heard how firm it was; one point of several is read from its own words
-               "reach": reach, "follows": follows, "taken": [[(sid, turn - 1), prev[1].splitlines()]] if took and not i else [],
-               "asked": "" if i else last_question(ans), "rejected": [],
-               "file": home_of(home, reach) / f"{first[:7]}.md"}
-        put(home, rec); print(f"record {no}", file=sys.stderr)
-    s["last"] = no; save_state(home, st); build_index(home)
+    return {"no": max([r["no"] for r in recs] or [0]) + 1, "head": title, "said": [(first, sid, turn, words)],
+            "kind": h.get("kind") if h and h.get("kind") in KINDS else "", "status": status, "reach": reach, "follows": follows,
+            "taken": [], "asked": "", "rejected": [], "file": home_of(home, reach) / f"{first[:7]}.md"}
+
+
+def title(home, rest):
+    """The session names a point of the turn being answered: it is a record at once, and the line that was kept is printed."""
+    st = state(home); sid, turn = (st.get("now") or [None, 0])[:2]; s = st.get("sessions", {}).get(sid or "", {})
+    said = [x for x in log_lines(home) if x[2] == sid and x[3] == turn]
+    if s.get("off") == turn or not said:
+        print("title: this turn is not being kept — nothing kept."); sys.exit(2)
+    words = " ".join(x[4] for x in said); stretch = clean_prompt(rest[0] if rest and not rest[0].startswith("--") else "")
+    if len(squeeze(stretch)) < 2 or not within(stretch, words):
+        print("title: these are not the owner's words of this turn — nothing kept. Copy a stretch of what they just said, exactly; for words of an earlier turn use record."); sys.exit(2)
+    h = {"title": stretch, "kind": opt(rest, "--kind") or "", "status": opt(rest, "--status") or "", "reach": multi(rest, "--reach")}
+    coin(home, words, (opt(rest, "--name") or "").strip())
+    rec = make(home, s, sid, turn, f"{said[0][0]} {said[0][1]}", words, h)
+    mine = [r for r in records(home) if any(x[1] == sid and x[2] == turn for x in r["said"])]
+    if any(squeeze(r["head"]) == squeeze(rec["head"]) for r in mine): print(f"title: already kept — \u300c{rec['head']}\u300d"); return
+    if len(mine) >= int(L["points_max"]):
+        print(f"title: this turn already has {len(mine)} records — nothing more kept. The rest of what they said is inside those."); return
+    put(home, rec); build_index(home)
+    print(f"kept: \u300c{rec['head']}\u300d — " + " · ".join(x for x in (rec["status"], rec["kind"]) if x)
+          + (f"; under {', '.join(rec['reach'])}" if rec["reach"] else "; under no name yet"))
 
 
 def git(home, *a, timeout=40):
@@ -892,12 +937,15 @@ def keep(home, rest):
     for nm in multi(rest, "--reach"):
         add_name(home, nm)
         if nm not in rec["reach"]: rec["reach"].append(nm)
+    for nm in multi(rest, "--unreach"):
+        if nm not in rec["reach"]: sys.exit(f"keep: record {no} does not reach {nm}")
+        rec["reach"].remove(nm)
     rj, why = opt(rest, "--reject"), opt(rest, "--why")
     if rj:
         if not within(rj, text): sys.exit("keep: --reject is words from this record")
         if why and not any(within(why, x[4]) for x in log_lines(home)): sys.exit("keep: --why is the owner's own words from the log")
         rec["rejected"].append(f"- **Rejected ({now()})**: 「{rj}」" + (f" — 「{why}」" if why else ""))
-    if rec["file"].parent.name == theme_dir(L["thoughts_file"]) and home_of(home, rec["reach"]) != rec["file"].parent:   # its first name: the record moves under that theme
+    if home_of(home, rec["reach"]) != rec["file"].parent and (rec["file"].parent.name == theme_dir(L["thoughts_file"]) or multi(rest, "--unreach")):   # its first name, or a name taken off: the record moves
         old = rec["file"]; write_file(old, [r for r in parse(old) if r["no"] != no])
         rec["file"] = home_of(home, rec["reach"]) / old.name
     put(home, rec); st = state(home); st["touched"] = no; save_state(home, st)
@@ -1018,9 +1066,7 @@ def main():
     elif cmd == "sheet": sheet(home, " ".join(rest)) if rest else sys.exit("sheet: <name>")
     elif cmd == "keep": keep(home, rest)
     elif cmd == "record": record(home, rest)
-    elif cmd == "title":
-        st = state(home); st.setdefault("hints", []).append({"title": rest[0] if rest else "", "kind": opt(rest, "--kind") or "", "name": opt(rest, "--name") or "", "status": opt(rest, "--status") or "", "reach": multi(rest, "--reach")})
-        save_state(home, st); print("title: noted for this turn")
+    elif cmd == "title": title(home, rest)
     elif cmd == "pass":
         st = state(home); st["pass"] = 1; save_state(home, st); print("pass: this turn stays in the log and makes no record")
     elif cmd == "name":
