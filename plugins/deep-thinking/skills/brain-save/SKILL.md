@@ -17,6 +17,7 @@ Engine: `python3 -I scripts/brain.py` in the repository (`--help` for every comm
 |---|---|
 | "that's settled now" / "keep it as a decision" | `find . "<words>"` to get the number, then `keep . --to <no> --status settled --kind decision` |
 | "I'm not sure about that yet" | `keep . --to <no> --status tentative` |
+| "put what I said earlier under …" / it did not land | `record . "<a stretch of what they said then>" --reach "<name>"` — never ask them to repeat it |
 | "from now on call that …" | `name . "<name>"`, then `keep . --to <no> --reach "<name>"` for the records it covers |
 | dictation wrote a name wrong | `name . "<name>" "<wrong spelling>" stt` |
 | "it used to be X, now it's Y" | `name . "<Y>" "<X>" renamed` |

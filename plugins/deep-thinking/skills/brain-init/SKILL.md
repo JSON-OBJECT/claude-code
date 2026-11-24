@@ -15,7 +15,7 @@ Engine: `brain-save/scripts/brain.py` beside this skill (`--help`).
 
 1. Ask the owner's name and language. Nothing else.
 2. In the repository root: `python3 -I <brain.py> setup . --owner "<name>" --language <code>`. It copies the engine to `scripts/`, wires the hooks, writes the session guide on top of `CLAUDE.md`, copies the brain skills into `.claude/skills/`, and adds `brain/`, `desk.md`, `.gitignore`.
-3. **Rewrite the phrase lists in `brain/locale.json` in the owner's language**, as people say them aloud: signals for settled and tentative, words for yes, reservations after a yes, off-the-record and delete phrases, memory questions, small talk, pointing words, particles and endings, the naming pattern.
+3. **Rewrite the phrase lists in `brain/locale.json` in the owner's language**, as people say them aloud: signals for settled and tentative, words for yes, reservations after a yes, off-the-record and delete phrases, memory questions, small talk, pointing words, the endings a question about the past takes, particles and endings, the naming pattern.
 4. **Keep the naming pattern short and check it on three spoken sentences**, one with a particle or ending glued to the name. It must capture the name in the common case. Do not grow it to settle endings that are ambiguous in the language: the hook shows the session every name it catches, and the session gives the bare name when the pattern is off.
 5. Translate `brain/README.md` for the owner. It is their one page about what is kept.
 6. First commit; push to the remote's main branch if there is a remote. If there is none, say that the repository must be pushed once before a cloud session can use it.

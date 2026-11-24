@@ -8,11 +8,14 @@ HOME is the repository root. Everything lives in HOME/brain/ and HOME/desk.md, a
   brain.py open    <home>                        SessionStart: marker, sync, desk, names, where the last session stopped
   brain.py autosave <home>                       Stop: commit brain/ and desk.md, rebase on the remote branch, push to it
   brain.py auto    SessionStart|UserPromptSubmit|Stop < hook-input   plugin hooks: act only where brain/ exists
-  brain.py title   <home> "<owner's words>" [--kind decision|fact|insight|todo] [--name "<bare name>"]
+  brain.py title   <home> "<owner's words>" [--kind decision|fact|insight|todo] [--status settled|tentative] [--name "<bare name>"]
                                                  the point of this turn, verbatim; --name sets the name the owner just coined
+  brain.py pass    <home>                        this turn only asks what was said before: it stays in the log, no record
   brain.py recall  <home> "<utterance>"          earlier records an utterance touches, a fixed number per tier
   brain.py find    <home> [--theme N] [--kind K] [--status S] ["<words>" ...]
   brain.py show    <home> <no> [<no> ...]
+  brain.py record  <home> "<owner's words from an earlier turn>" [--reach NAME ...] [--kind K] [--status S]
+                                                 an earlier utterance becomes a record, or gains a name — the owner never repeats
   brain.py keep    <home> --to <no> [--status settled|tentative|noted] [--kind K] [--title T] [--reach NAME ...]
                    [--reject "<owner's words in the record>" --why "<owner's words>"]
   brain.py name    <home> <name> [<variant> [stt|renamed|name]]   a theme's name, or one more spelling of it
@@ -64,6 +67,7 @@ DEFAULT_LOCALE = {
     "particles": "", "suffixes": [],
     "stopwords": ["the", "a", "an", "and", "or", "but", "of", "to", "in", "on", "at", "is", "are", "was", "it", "this", "that",
                   "he", "she", "they", "we", "you", "i", "me", "my", "as", "if", "not", "be", "so", "for", "with", "what", "about"],
+    "question_endings": ["?"],
     "deictic_words": ["that one", "that thing", "as i said", "like i said", "earlier", "the same thing", "go on"],
     "short_chars": 8, "thoughts_file": "thoughts", "slots": [4, 2, 1], "unnamed_ask": 8, "unnamed_ask_days": 14, "rules_max": 12,
 }
@@ -356,6 +360,7 @@ def print_recall(home, text):
     if got["answer"]:
         print("What the assistant said then (an account of that turn, never evidence about the subject):")
         for _, ref, stamp, _, snip, why, _ in got["answer"]: print(f"- unreacted answer ({stamp} · {ref}) — {snip}  [hit: {', '.join(why)}]")
+    if any(got.values()): print("(Numbers and statuses above are for commands. To the owner: dates and their own words, never the filing.)")
     if not any(got.values()) and len(squeeze(text)) >= int(L["min_chars"]):
         print("brain: no earlier record touches these words. If the owner asks what they said before, say none was found; do not guess.")
     return got
@@ -466,11 +471,6 @@ def rules_of(home):
     return [m for m in re.findall(r"^- \(.*?\) \u300c(.*)\u300d$", body, flags=re.M)]
 
 
-def desk_texts(home):
-    f = home / "desk.md"
-    return re.findall(r"\u300c(.*)\u300d$", f.read_text(encoding="utf-8"), flags=re.M) if f.exists() else []
-
-
 def brief_of(r):
     said = " ".join(x[3] for x in r["said"])
     return f"- record {r['no']} ({r['said'][0][0] if r['said'] else ''} · {r['status']}) \u300c{r['head']}\u300d — {said[:160]}{'…' if len(said) > 160 else ''}"
@@ -503,14 +503,15 @@ def hook(home, raw):
     if has(text, L["forget_phrases"]):
         gone = forget_last(home, sid, st)
         s["off"] = s["turn"]; save_state(home, st)
-        print("brain: " + ("the last turn was taken out of the working files. Tell the owner once that git history still holds it."
-                           if gone else "there was no earlier turn of this session to take out."))
+        print("brain: " + ("the last turn is out of the current files. Tell the owner so in one sentence, and that earlier history still holds it. "
+                           "Name no commit, number or file, and do not offer to rewrite history." if gone else "there was no earlier turn of this session to take out."))
         return
     if has(text, L["off_record_phrases"]):
         s["off"] = s["turn"]; save_state(home, st)
-        print("brain: this turn is off the record — nothing of it is written, the answer included.")
+        print("brain: this turn is off the record — nothing of it is written, the answer included. Say so in one sentence; do not repeat their words back.")
         return
-    st.pop("touched", None)
+    st.pop("touched", None); st.pop("pass", None)
+    print("brain: answer the person, not the filing — no record numbers, statuses, files or commands, and nothing about when a turn is written.")
     for nm in coined_in(text):
         print(f"brain: the owner is naming something — the pattern caught \u300c{nm}\u300d. Use that name from this answer on. If an ending is glued to it or "
               f"cut from it, give the bare name before answering: brain.py title <home> \"<their words>\" --name \"<bare name>\"")
@@ -586,29 +587,37 @@ def land(home, raw):
     if not said: save_state(home, st); return
     words = " ".join(x[4] for x in said); flat = squeeze(words); first = f"{said[0][0]} {said[0][1]}"
     is_chat = len(words) <= int(L["chat_max_chars"]) and has(words, L["chat_phrases"])
-    is_path = bool(re.search(r"https?://|(?:^|\s)~?/[\w.\-]+/[\w.\-/]+", words))
+    bare = re.sub(r"https?://\S+|(?:^|\s)~?/[\w.\-]+/[\w.\-/]+", " ", words)
+    is_path = bare != words and len(squeeze(bare)) < int(L["min_chars"]) * 3            # a path with a few words: an instruction, not a thought
+    tail = squeeze(words).rstrip("?!.")
+    asks = bool(s.get("recalled")) and not hint.get("title") and (words.rstrip().endswith(("?", "\uff1f")) or any(squeeze(e).rstrip("?") and tail.endswith(squeeze(e).rstrip("?")) for e in L["question_endings"]))
     prev = answers(home).get((sid, turn - 1)); took = bool(prev and prev[1] and adopts(words))
     rest = flat
     for x in sorted(L["adopt_phrases"], key=len, reverse=True): rest = rest.replace(squeeze(x), "")
     only_yes = took and len(rest) < int(L["min_chars"])
     recs = records(home); last = next((r for r in recs if r["no"] == s.get("last")), None)
     touched = next((r for r in recs if r["no"] == st.get("touched")), None)
-    if touched and not only_yes:                           # the session refined a record on these words: they join it
+    if touched and not only_yes and len(flat) < int(L["min_chars"]) * 3 and not hint.get("title"):   # a short turn that refined a record joins it
         st.pop("touched", None)
         if not any(x[1] == sid and x[2] == turn for x in touched["said"]): touched["said"].append((first, sid, turn, words))
         put(home, touched); s["last"] = touched["no"]; save_state(home, st); build_index(home); return
+    if touched: s["last"] = touched["no"]; st.pop("touched", None)      # a long turn stands by itself and follows the record it refined
+    if st.pop("pass", None) and not took:                  # the session said this turn only asks the memory
+        save_state(home, st); build_index(home); return
     left = flat
-    for x in sorted(desk_texts(home), key=len, reverse=True): left = left.replace(squeeze(x), "")
-    if left != flat and len(left) < int(L["min_chars"]) and not took:   # the desk took these words as a rule or a task
+    for x in sorted(rules_of(home), key=len, reverse=True): left = left.replace(squeeze(x), "")
+    if left != flat and len(left) < int(L["min_chars"]) and not took:   # the desk took these words as a rule: how to answer is not a thought
         save_state(home, st); build_index(home); return
     if only_yes and last:                                  # "yes": the answer joins the record the session was on
         last["said"].append((first, sid, turn, words)); last["taken"].append([(sid, turn - 1), prev[1].splitlines()])
         put(home, last); save_state(home, st); build_index(home); return
     firm = len(flat) >= int(L["short_chars"]) and has(words, L["settled_signals"])      # "we cancelled it": short, and still a decision
-    if not only_yes and (is_chat or is_path or has(words, L["memory_phrases"]) or (len(flat) < int(L["min_chars"]) and not firm)):
+    if not only_yes and (is_chat or is_path or asks or has(words, L["memory_phrases"]) or (len(flat) < int(L["min_chars"]) and not firm)):
         save_state(home, st); build_index(home); return
     coined = coined_in(words); given = (hint.get("name") or "").strip()
     if coined and 1 < len(given) <= 30 and squeeze(given) in flat: coined = [given]   # the session's reading of the name, when it is in the owner's words
+    known = [squeeze(r[0]) for r in names_of(home)]
+    coined = [nm for nm in coined if not any(squeeze(nm) in k and k != squeeze(nm) and k in flat for k in known)]   # a known name said in full is not coined again cut short
     for nm in coined: add_name(home, nm)
     reach, _ = names_in(home, words)
     title, kind = title_of(max(said, key=lambda x: len(x[4]))[4]), ""
@@ -616,6 +625,7 @@ def land(home, raw):
     if 2 <= len(h) <= 60 and squeeze(h) in flat:           # the session's pick counts only when it is the owner's own words
         title = h; kind = hint.get("kind") if hint.get("kind") in KINDS else ""
     status = "tentative" if has(words, L["tentative_signals"]) else "settled" if has(words, L["settled_signals"]) else "noted"
+    if title == h and hint.get("status") in STATUSES: status = hint["status"]      # the session heard how firm it was
     follows = list(dict.fromkeys(([s["last"]] if s.get("last") else []) + [n for n in s.get("recalled", [])]))
     rec = {"no": max([r["no"] for r in recs] or [0]) + 1, "head": title, "said": [(first, sid, turn, words)], "kind": kind, "status": status,
            "reach": reach, "follows": follows, "taken": [[(sid, turn - 1), prev[1].splitlines()]] if took else [],
@@ -790,6 +800,29 @@ def keep(home, rest):
     build_index(home); print(f"record {no} kept")
 
 
+def record(home, rest):
+    """Make a record of something the owner said in an earlier turn, or file it under a name — so they never say it twice."""
+    words = clean_prompt(rest[0] if rest and not rest[0].startswith("--") else ""); flat = squeeze(words)
+    if len(flat) < 4: sys.exit("record: give a stretch of the owner's own words from an earlier turn")
+    src = next((x for x in reversed(log_lines(home)) if flat in squeeze(x[4])), None)
+    if not src:
+        print("record: these words are not in the owner's log. Copy a stretch of what they said, exactly."); sys.exit(2)
+    day, hm, sid, turn, text = src; kind, status = opt(rest, "--kind"), opt(rest, "--status")
+    if kind and kind not in KINDS: sys.exit("record: kind is decision, fact, insight or todo")
+    if status and status not in STATUSES: sys.exit("record: status is settled, tentative or noted")
+    for nm in multi(rest, "--reach"): add_name(home, nm)
+    recs = records(home); rec = next((r for r in recs if any(x[1] == sid and x[2] == turn for x in r["said"])), None)
+    if rec:
+        a = ["--to", str(rec["no"])] + (["--kind", kind] if kind else []) + (["--status", status] if status else []) + sum((["--reach", n] for n in multi(rest, "--reach")), [])
+        keep(home, a); return
+    reach = list(dict.fromkeys(multi(rest, "--reach") + names_in(home, text)[0]))
+    rec = {"no": max([r["no"] for r in recs] or [0]) + 1, "head": words if len(words) <= 60 else title_of(text), "said": [(f"{day} {hm}", sid, turn, text)],
+           "kind": kind or "", "status": status or ("tentative" if has(text, L["tentative_signals"]) else "settled" if has(text, L["settled_signals"]) else "noted"),
+           "reach": reach, "follows": [], "taken": [], "asked": "", "rejected": [],
+           "file": home / "brain" / theme_dir(reach[0] if reach else L["thoughts_file"]) / f"{day[:7]}.md"}
+    put(home, rec); build_index(home); print(f"record {rec['no']} made from what the owner said on {day} {hm}")
+
+
 def check(home):
     bad = []; seen = {}
     for r in records(home):
@@ -879,8 +912,11 @@ def main():
         recs = {r["no"]: r for r in records(home)}
         for n in rest: print(render(recs[int(n)]) if n.isdigit() and int(n) in recs else f"(no record {n})")
     elif cmd == "keep": keep(home, rest)
+    elif cmd == "record": record(home, rest)
     elif cmd == "title":
-        st = state(home); st["hint"] = {"title": rest[0] if rest else "", "kind": opt(rest, "--kind") or "", "name": opt(rest, "--name") or ""}; save_state(home, st); print("title: noted for this turn")
+        st = state(home); st["hint"] = {"title": rest[0] if rest else "", "kind": opt(rest, "--kind") or "", "name": opt(rest, "--name") or "", "status": opt(rest, "--status") or ""}; save_state(home, st); print("title: noted for this turn")
+    elif cmd == "pass":
+        st = state(home); st["pass"] = 1; save_state(home, st); print("pass: this turn stays in the log and makes no record")
     elif cmd == "name":
         if not rest: sys.exit("name: <name> [<spelling> [stt|renamed|name]]")
         kind = rest[2] if len(rest) > 2 else ("stt" if len(rest) > 1 else "name")
