@@ -9,6 +9,15 @@
             "timeout": 30
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/skills/brain-save/scripts/brain.py\" auto SessionStart 2>/dev/null || true",
+            "timeout": 30
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
@@ -20,6 +29,15 @@
             "timeout": 30
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/skills/brain-save/scripts/brain.py\" auto UserPromptSubmit 2>/dev/null || true",
+            "timeout": 30
+          }
+        ]
       }
     ],
     "Stop": [
@@ -28,6 +46,15 @@
           {
             "type": "command",
             "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/skills/interpretation-save/scripts/interpretation.py\" auto Stop 2>/dev/null || true",
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/skills/brain-save/scripts/brain.py\" auto Stop 2>/dev/null || true",
             "timeout": 30
           }
         ]
