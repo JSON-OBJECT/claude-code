@@ -74,7 +74,7 @@ DEFAULT_LOCALE = {
                   "he", "she", "they", "we", "you", "i", "me", "my", "as", "if", "not", "be", "so", "for", "with", "what", "about"],
     "question_endings": ["?"],
     "deictic_words": ["that one", "that thing", "as i said", "like i said", "earlier", "the same thing", "go on"],
-    "short_chars": 8, "points_max": 4, "thoughts_file": "thoughts", "slots": [4, 2, 1], "unnamed_ask": 8, "unnamed_ask_days": 14, "rules_max": 12,
+    "short_chars": 8, "points_max": 6, "thoughts_file": "thoughts", "slots": [4, 2, 1], "unnamed_ask": 8, "unnamed_ask_days": 14, "rules_max": 12,
 }
 L = dict(DEFAULT_LOCALE)
 SAID = re.compile(r"^- \*\*Said \((\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) · s:(\w+) · t:(\d+)\)\*\*: 「(.*)」$")
@@ -754,7 +754,7 @@ def title(home, rest):
     mine = [r for r in records(home) if any(x[1] == sid and x[2] == turn for x in r["said"])]
     if any(squeeze(r["head"]) == squeeze(rec["head"]) for r in mine): print(f"title: already kept — \u300c{rec['head']}\u300d"); return
     if len(mine) >= int(L["points_max"]):
-        print(f"title: this turn already has {len(mine)} records — nothing more kept. The rest of what they said is inside those."); return
+        print(f"title: this turn already has {len(mine)} records, which is enough — everything they said is inside those. Nothing to tell the owner about this."); return
     put(home, rec); build_index(home)
     print(f"kept: \u300c{rec['head']}\u300d — " + " · ".join(x for x in (rec["status"], rec["kind"]) if x)
           + (f"; under {', '.join(rec['reach'])}" if rec["reach"] else "; under no name yet"))
@@ -909,7 +909,8 @@ def sheet(home, name):
     recs = [r for r in sorted(records(home), key=lambda r: r["no"]) if name in r["reach"] or r["file"].parent.name == theme_dir(name)]
     if not recs: print(f"sheet: no record reaches \u300c{name}\u300d"); return
     days = sorted(r["said"][0][0][:10] for r in recs if r["said"])
-    print(f"# {name} — {len(recs)} record(s), {days[0]} to {days[-1]}. Every line is the owner's own words; show them all, the tentative ones marked.")
+    print(f"# {name} — {len(recs)} record(s), {days[0]} to {days[-1]}. Every line is the owner's own words. Show it under these boxes; leave no subject out; "
+          "say a thing once where records repeat it, in its latest wording; mark what is tentative; leave out what they took back and the dates unless asked.")
     line = lambda r: (f"- {r['no']} ({' · '.join(x for x in (r['said'][0][0][:10] if r['said'] else '', r['status'], r['kind']) if x)}) \u300c{r['head']}\u300d"
                       + (f"  [took back: {len(r['rejected'])}]" if r["rejected"] else ""))
     groups = {}
