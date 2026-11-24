@@ -25,6 +25,7 @@ Engine: `python3 -I scripts/brain.py` in the repository (`--help` for every comm
 | a better title | `keep . --to <no> --title "<a stretch of the record's own words>"` |
 | "call me …", "keep answers short" | `desk . rule "<their exact words>"` |
 | "do … later" | `desk . task "<their exact words>"` |
+| "ask me on the 1st" / "bring it back in two weeks" | `desk . task "<their exact words>" --on YYYY-MM-DD` — raised when a session opens on or after that day; after `desk . done <n>` of a repeating one, keep the next day the same way |
 | "delete that" / "off the record" | nothing: the hook did it. Say once per session that git history still holds it |
 
 A turn in which `keep --to` ran joins that record; it does not become a second one.

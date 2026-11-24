@@ -9,7 +9,8 @@ HOME is the repository root. Everything lives in HOME/brain/ and HOME/desk.md, a
   brain.py autosave <home>                       Stop: commit brain/ and desk.md, rebase on the remote branch, push to it
   brain.py auto    SessionStart|UserPromptSubmit|Stop < hook-input   plugin hooks: act only where brain/ exists
   brain.py title   <home> "<owner's words>" [--kind decision|fact|insight|todo] [--status settled|tentative] [--name "<bare name>"]
-                                                 the point of this turn, verbatim; --name sets the name the owner just coined
+                                                 a point of this turn, verbatim (fillers may be left out); once for each point
+                                                 the owner wants kept — each becomes a record; --name sets a name just coined
   brain.py pass    <home>                        this turn only asks what was said before: it stays in the log, no record
   brain.py recall  <home> "<utterance>"          earlier records an utterance touches, a fixed number per tier
   brain.py find    <home> [--theme N] [--kind K] [--status S] ["<words>" ...]
@@ -20,7 +21,8 @@ HOME is the repository root. Everything lives in HOME/brain/ and HOME/desk.md, a
                    [--reject "<owner's words in the record>" --why "<owner's words>"]
   brain.py name    <home> <name> [<variant> [stt|renamed|name]]   a theme's name, or one more spelling of it
   brain.py lexicon <home>                        the owner's names, how many records each has
-  brain.py desk    <home> show | rule "<owner's words>" | task "<owner's words>" | done <n>
+  brain.py desk    <home> show | rule "<owner's words>" | task "<owner's words>" [--on YYYY-MM-DD] | done <n>
+                                                 a task with a day is raised when a session opens on or after that day
   brain.py forget  <home> [<session>]            take the last turn out of the working files (git history keeps it)
   brain.py index   <home>                        rebuild brain/brain.fts5.db
   brain.py check   <home>                        exit 1 on a malformed record
@@ -64,7 +66,7 @@ DEFAULT_LOCALE = {
     "title_drop_leading": ["uh", "um", "so", "well", "okay"], "tail_drop": [],
     "request_tail": ["explain", "tell me", "show me", "break it down"], "request_helpers": ["please"],
     "reaction_phrases": ["interesting", "makes sense", "that's hard"],
-    "particles": "", "suffixes": [],
+    "particles": "", "suffixes": [], "fillers": ["uh", "um", "er", "hmm"],
     "stopwords": ["the", "a", "an", "and", "or", "but", "of", "to", "in", "on", "at", "is", "are", "was", "it", "this", "that",
                   "he", "she", "they", "we", "you", "i", "me", "my", "as", "if", "not", "be", "so", "for", "with", "what", "about"],
     "question_endings": ["?"],
@@ -81,6 +83,24 @@ TAKEN = re.compile(r"^- \*\*Taken \(assistant's · s:(\w+) t:(\d+)\)\*\*:$")
 
 def squeeze(s):
     return re.sub(r"\s+", "", unicodedata.normalize("NFC", s)).lower()
+
+
+def unfilled(s):
+    """squeeze() without the owner's dictation fillers: "we uh will" matches "we will"."""
+    f = {x.lower() for x in L["fillers"]}
+    return squeeze(" ".join(w for w in unicodedata.normalize("NFC", s).split() if w.lower().strip(",.") not in f))
+
+
+def within(stretch, text):
+    """A stretch is the owner's own words when the text holds it letter for letter, fillers aside."""
+    a = squeeze(stretch); b = unfilled(stretch)
+    return bool(a) and (a in squeeze(text) or bool(b) and b in unfilled(text))
+
+
+def when(stamp, sid=None, sids=()):
+    """How to refer to a moment: this conversation, today, or its date."""
+    if sid and sid in sids: return "earlier in this conversation"
+    return ("today " + stamp[11:16]) if stamp[:10] == now()[:10] and len(stamp) >= 16 else stamp
 
 
 def now():
@@ -222,15 +242,17 @@ def names_of(home):
 
 
 def names_in(home, text):
-    """Names an utterance carries, spaces ignored, longest spelling first; a dictation spelling counts as its name.
+    """Names an utterance carries, spaces ignored, longest spelling matched first, the name said most listed first; a dictation spelling counts as its name.
     Returns (names, lineage): lineage adds the names each was renamed from or to."""
-    rows = names_of(home); flat = squeeze(text); found = []
+    rows = names_of(home); flat = squeeze(text); hits = []
     spell = [(r[0], r[0]) for r in rows] + [(r[1], r[0]) for r in rows]
     for sp, nm in sorted(set(spell), key=lambda x: -len(squeeze(x[0]))):
-        k = squeeze(sp)
-        if k and k in flat:
-            flat = flat.replace(k, " ")
-            if nm not in found: found.append(nm)
+        k = squeeze(sp); at = flat.find(k) if k else -1
+        if at >= 0:
+            hits.append((nm, flat.count(k), at)); flat = flat.replace(k, "\0" * len(k))
+    count = {}; first = {}
+    for nm, n, at in hits: count[nm] = count.get(nm, 0) + n; first[nm] = min(first.get(nm, at), at)
+    found = sorted(count, key=lambda nm: (-count[nm], first[nm]))                  # the name said most, then the one said first
     line = set(found)
     for _ in range(3):
         line |= {r[1] for r in rows if r[2] == "renamed" and r[0] in line} | {r[0] for r in rows if r[2] == "renamed" and r[1] in line}
@@ -330,14 +352,15 @@ def recall(home, text):
         return out
     ok = {r: s for r, s in score.items() if r in strong or len(stems(why[r])) >= 2}
     slots = dict(zip(("owner", "taken", "answer"), list(L["slots"]) + [4, 2, 1][len(L["slots"]):]))
-    out = {"owner": [], "taken": [], "answer": []}; seen = set(); me = squeeze(text)
+    out = {"owner": [], "taken": [], "answer": [], "also": {}}; seen = {}; me = squeeze(text)
     for r, _ in sorted(ok.items(), key=lambda x: -x[1]):
         tier, ref, stamp, head, said = c.execute("select tier, ref, stamp, heading, said from rows where rowid=?", (r,)).fetchone()
         t = "owner" if tier in ("record", "said") else tier
-        if len(out[t]) >= slots[t]: continue
         k = squeeze(said)
+        if tier == "record" and k in seen: out["also"].setdefault(seen[k], []).append(ref); continue   # another point of an utterance already shown
+        if len(out[t]) >= slots[t]: continue
         if k == me or k in seen: continue
-        seen.add(k)
+        seen[k] = ref if tier == "record" else ""
         at = min([said.find(w) for w in why[r] if said.find(w) >= 0] or [0])
         snip = ("…" if at > 50 else "") + said[max(0, at - 50):at + 110].replace("\n", " ") + ("…" if len(said) > at + 110 else "")
         out[t].append((tier, ref, stamp, head, snip, why[r], r in strong))
@@ -345,24 +368,30 @@ def recall(home, text):
     return out
 
 
-def print_recall(home, text):
-    got = recall(home, text); recs = {str(r["no"]): r for r in records(home)} if got["owner"] or got["taken"] else {}
+def print_recall(home, text, sid=None):
+    got = recall(home, text); also = got.pop("also"); recs = {str(r["no"]): r for r in records(home)} if got["owner"] or got["taken"] else {}
     if got["owner"]:
         print("Earlier words of the owner that this utterance touches (their own, with when they said them):")
         for tier, ref, stamp, head, snip, why, _ in got["owner"]:
             if tier == "record":
-                r = recs.get(ref); tag = " · ".join(x for x in (stamp, r["status"] if r else "", r["kind"] if r else "") if x)
+                r = recs.get(ref); at = when(stamp, sid, [x[1] for x in r["said"]] if r else ())
+                tag = " · ".join(x for x in (at, r["status"] if r else "", r["kind"] if r else "") if x)
                 print(f"- record {ref} ({tag}) 「{r['head'] if r else head}」 — {snip}  [hit: {', '.join(why)}]")
-            else: print(f"- said {stamp}, not a record — {snip}  [hit: {', '.join(why)}]")
+                for n in also.get(ref, []):
+                    o = recs.get(n)
+                    if o: print(f"  another point of the same utterance: record {n} ({' · '.join(x for x in (o['status'], o['kind']) if x)}) 「{o['head']}」")
+            else: print(f"- said {when(stamp)}, not a record — {snip}  [hit: {', '.join(why)}]")
     if got["taken"]:
         print("Answers the owner took up (the assistant's words, accepted by the owner):")
         for _, ref, stamp, _, snip, why, _ in got["taken"]: print(f"- taken answer on record {ref} ({stamp}) — {snip}  [hit: {', '.join(why)}]")
     if got["answer"]:
         print("What the assistant said then (an account of that turn, never evidence about the subject):")
-        for _, ref, stamp, _, snip, why, _ in got["answer"]: print(f"- unreacted answer ({stamp} · {ref}) — {snip}  [hit: {', '.join(why)}]")
-    if any(got.values()): print("(Numbers and statuses above are for commands. To the owner: dates and their own words, never the filing.)")
+        for _, ref, stamp, _, snip, why, _ in got["answer"]: print(f"- unreacted answer ({when(stamp, sid, [ref.split()[0][2:]])} · {ref}) — {snip}  [hit: {', '.join(why)}]")
+    if any(got.values()): print("(Numbers and statuses above are for commands. To the owner: their own words, and a date only for another day — "
+                                "what was said in this conversation or today is \"a moment ago\" or \"earlier\", never a date. A tentative line is still open: do not build on it as settled.)")
     if not any(got.values()) and len(squeeze(text)) >= int(L["min_chars"]):
         print("brain: no earlier record touches these words. If the owner asks what they said before, say none was found; do not guess.")
+    got["also"] = also
     return got
 
 
@@ -458,7 +487,7 @@ def near_names(home, text):
         cap = 1 if len(k) < 7 else 2
         for w in sorted(cands, key=len, reverse=True):
             f = squeeze(w)
-            if f in known or len(f) < 2 or abs(len(f) - len(squeeze(nm))) > 1: continue
+            if f in known or (part and squeeze(w.rstrip(part)) in known) or len(f) < 2 or abs(len(f) - len(squeeze(nm))) > 1: continue
             if distance(unicodedata.normalize("NFD", f), k, cap) <= cap:
                 out.append((w, nm)); break
     return out
@@ -471,9 +500,9 @@ def rules_of(home):
     return [m for m in re.findall(r"^- \(.*?\) \u300c(.*)\u300d$", body, flags=re.M)]
 
 
-def brief_of(r):
+def brief_of(r, sid=None):
     said = " ".join(x[3] for x in r["said"])
-    return f"- record {r['no']} ({r['said'][0][0] if r['said'] else ''} · {r['status']}) \u300c{r['head']}\u300d — {said[:160]}{'…' if len(said) > 160 else ''}"
+    return f"- record {r['no']} ({when(r['said'][0][0], sid, [x[1] for x in r['said']]) if r['said'] else ''} · {r['status']}) \u300c{r['head']}\u300d — {said[:160]}{'…' if len(said) > 160 else ''}"
 
 
 def coined_in(words):
@@ -499,7 +528,7 @@ def hook(home, raw):
     except Exception: inp = {}
     text = clean_prompt(inp.get("prompt")); sid = sid_of(inp)
     if not text: return
-    st = state(home); s = st.setdefault("sessions", {}).setdefault(sid, {"turn": 0}); s["turn"] += 1; st.pop("hint", None)
+    st = state(home); s = st.setdefault("sessions", {}).setdefault(sid, {"turn": 0}); s["turn"] += 1; st.pop("hints", None)
     if has(text, L["forget_phrases"]):
         gone = forget_last(home, sid, st)
         s["off"] = s["turn"]; save_state(home, st)
@@ -512,6 +541,10 @@ def hook(home, raw):
         return
     st.pop("touched", None); st.pop("pass", None)
     print("brain: answer the person, not the filing — no record numbers, statuses, files or commands, and nothing about when a turn is written.")
+    if len(squeeze(text)) >= int(L["min_chars"]) and not (len(text) <= int(L["chat_max_chars"]) and has(text, L["chat_phrases"])):
+        print("brain: before answering, say what this turn holds — brain.py title <home> \"<a stretch of their words>\" [--kind decision|fact|insight|todo] "
+              "[--status settled|tentative]. One title for one thought, reasons included; a second only when they listed separate things to keep or gave them different firmness. "
+              "Or brain.py pass <home> when they only ask what they said before.")
     for nm in coined_in(text):
         print(f"brain: the owner is naming something — the pattern caught \u300c{nm}\u300d. Use that name from this answer on. If an ending is glued to it or "
               f"cut from it, give the bare name before answering: brain.py title <home> \"<their words>\" --name \"<bare name>\"")
@@ -521,13 +554,13 @@ def hook(home, raw):
     for heard, nm in near:
         print(f"brain: \u300c{heard}\u300d sounds close to the owner's name \u300c{nm}\u300d. If they meant it, answer as if they said \u300c{nm}\u300d and keep the spelling: "
               f"brain.py name <home> \"{nm}\" \"{heard}\" stt")
-    got = print_recall(home, text + " " + " ".join(nm for _, nm in near))
+    got = print_recall(home, text + " " + " ".join(nm for _, nm in near), sid)
     s["recalled"] = [int(ref) for tier, ref, *_, strong in got["owner"] if tier == "record" and strong]
     if has(text, L["deictic_words"]) or (not got["owner"] and len(squeeze(text)) < int(L["min_chars"]) * 2):
-        recs = records(home); shown = {int(ref) for tier, ref, *_ in got["owner"] if tier == "record"}
+        recs = records(home); shown = {int(ref) for tier, ref, *_ in got["owner"] if tier == "record"} | {int(n) for v in got["also"].values() for n in v}
         on = next((r for r in recs if r["no"] == s.get("last")), None) or (sorted(recs, key=lambda r: r["said"][-1][0] if r["said"] else "")[-1] if recs else None)
         if on and on["no"] not in shown:
-            print(("The record this session was on" if s.get("last") else "Where the last session stopped") + " — \"that\" most likely points here:\n" + brief_of(on))
+            print(("The record this session was on" if s.get("last") else "Where the last session stopped") + " — \"that\" most likely points here:\n" + brief_of(on, sid))
     stamp = now(); day, hm = stamp.split(" ")
     d = home / "brain" / "log"; d.mkdir(parents=True, exist_ok=True)
     with open(d / f"{day}.md", "a", encoding="utf-8") as f: f.write(f"- ({hm}) [s:{sid} t:{s['turn']}] 「{text}」\n")
@@ -583,30 +616,31 @@ def land(home, raw):
         d = home / "brain" / "answers"; d.mkdir(parents=True, exist_ok=True)
         with open(d / f"{day}.md", "a", encoding="utf-8") as f:
             f.write(f"## ({hm}) s:{sid} t:{turn}\n" + "\n".join((("> " + l) if l.strip() else ">") for l in ans.splitlines()) + "\n\n")
-    hint = st.pop("hint", None) or {}
+    hints = [h for h in (st.pop("hints", None) or []) if isinstance(h, dict)]
     if not said: save_state(home, st); return
     words = " ".join(x[4] for x in said); flat = squeeze(words); first = f"{said[0][0]} {said[0][1]}"
     is_chat = len(words) <= int(L["chat_max_chars"]) and has(words, L["chat_phrases"])
     bare = re.sub(r"https?://\S+|(?:^|\s)~?/[\w.\-]+/[\w.\-/]+", " ", words)
     is_path = bare != words and len(squeeze(bare)) < int(L["min_chars"]) * 3            # a path with a few words: an instruction, not a thought
     tail = squeeze(words).rstrip("?!.")
-    asks = bool(s.get("recalled")) and not hint.get("title") and (words.rstrip().endswith(("?", "\uff1f")) or any(squeeze(e).rstrip("?") and tail.endswith(squeeze(e).rstrip("?")) for e in L["question_endings"]))
+    points = [h for h in hints if 2 <= len((h.get("title") or "").strip()) <= 80 and within(h["title"], words)]   # only the owner's own words count
+    asks = bool(s.get("recalled")) and not points and (words.rstrip().endswith(("?", "\uff1f")) or any(squeeze(e).rstrip("?") and tail.endswith(squeeze(e).rstrip("?")) for e in L["question_endings"]))
     prev = answers(home).get((sid, turn - 1)); took = bool(prev and prev[1] and adopts(words))
     rest = flat
     for x in sorted(L["adopt_phrases"], key=len, reverse=True): rest = rest.replace(squeeze(x), "")
     only_yes = took and len(rest) < int(L["min_chars"])
     recs = records(home); last = next((r for r in recs if r["no"] == s.get("last")), None)
     touched = next((r for r in recs if r["no"] == st.get("touched")), None)
-    if touched and not only_yes and len(flat) < int(L["min_chars"]) * 3 and not hint.get("title"):   # a short turn that refined a record joins it
+    if touched and not only_yes and len(flat) < int(L["min_chars"]) * 3 and not points:   # a short turn that refined a record joins it
         st.pop("touched", None)
         if not any(x[1] == sid and x[2] == turn for x in touched["said"]): touched["said"].append((first, sid, turn, words))
         put(home, touched); s["last"] = touched["no"]; save_state(home, st); build_index(home); return
     if touched: s["last"] = touched["no"]; st.pop("touched", None)      # a long turn stands by itself and follows the record it refined
     if st.pop("pass", None) and not took:                  # the session said this turn only asks the memory
         save_state(home, st); build_index(home); return
-    left = flat
-    for x in sorted(rules_of(home), key=len, reverse=True): left = left.replace(squeeze(x), "")
-    if left != flat and len(left) < int(L["min_chars"]) and not took:   # the desk took these words as a rule: how to answer is not a thought
+    bare_flat = unfilled(words); left = bare_flat
+    for x in sorted(rules_of(home), key=len, reverse=True): left = left.replace(unfilled(x), "")
+    if left != bare_flat and len(left) < int(L["min_chars"]) and not took:   # the desk took these words as a rule: how to answer is not a thought
         save_state(home, st); build_index(home); return
     if only_yes and last:                                  # "yes": the answer joins the record the session was on
         last["said"].append((first, sid, turn, words)); last["taken"].append([(sid, turn - 1), prev[1].splitlines()])
@@ -614,25 +648,31 @@ def land(home, raw):
     firm = len(flat) >= int(L["short_chars"]) and has(words, L["settled_signals"])      # "we cancelled it": short, and still a decision
     if not only_yes and (is_chat or is_path or asks or has(words, L["memory_phrases"]) or (len(flat) < int(L["min_chars"]) and not firm)):
         save_state(home, st); build_index(home); return
-    coined = coined_in(words); given = (hint.get("name") or "").strip()
+    mine = [r for r in recs if any(x[1] == sid and x[2] == turn for x in r["said"])]
+    if mine and not took:                                  # the session already made records of this turn's words
+        points = [h for h in points if not any(squeeze(h["title"]) == squeeze(r["head"]) for r in mine)]
+        if not points: s["last"] = mine[-1]["no"]; save_state(home, st); build_index(home); return
+    coined = coined_in(words); given = next(((h.get("name") or "").strip() for h in hints if (h.get("name") or "").strip()), "")
     if coined and 1 < len(given) <= 30 and squeeze(given) in flat: coined = [given]   # the session's reading of the name, when it is in the owner's words
     known = [squeeze(r[0]) for r in names_of(home)]
     coined = [nm for nm in coined if not any(squeeze(nm) in k and k != squeeze(nm) and k in flat for k in known)]   # a known name said in full is not coined again cut short
     for nm in coined: add_name(home, nm)
-    reach, _ = names_in(home, words)
-    title, kind = title_of(max(said, key=lambda x: len(x[4]))[4]), ""
-    h = (hint.get("title") or "").strip()
-    if 2 <= len(h) <= 60 and squeeze(h) in flat:           # the session's pick counts only when it is the owner's own words
-        title = h; kind = hint.get("kind") if hint.get("kind") in KINDS else ""
-    status = "tentative" if has(words, L["tentative_signals"]) else "settled" if has(words, L["settled_signals"]) else "noted"
-    if title == h and hint.get("status") in STATUSES: status = hint["status"]      # the session heard how firm it was
+    said_names, _ = names_in(home, words)
+    firmness = lambda x: "tentative" if has(x, L["tentative_signals"]) else "settled" if has(x, L["settled_signals"]) else "noted"
     follows = list(dict.fromkeys(([s["last"]] if s.get("last") else []) + [n for n in s.get("recalled", [])]))
-    rec = {"no": max([r["no"] for r in recs] or [0]) + 1, "head": title, "said": [(first, sid, turn, words)], "kind": kind, "status": status,
-           "reach": reach, "follows": follows, "taken": [[(sid, turn - 1), prev[1].splitlines()]] if took else [],
-           "asked": last_question(ans), "rejected": [],
-           "file": home / "brain" / theme_dir(reach[0] if reach else L["thoughts_file"]) / f"{first[:7]}.md"}
-    put(home, rec); s["last"] = rec["no"]; save_state(home, st); build_index(home)
-    print(f"record {rec['no']}", file=sys.stderr)
+    no = max([r["no"] for r in recs] or [0])
+    for i, h in enumerate(points or [None]):               # one record for each point the session named, else one for the turn
+        title = h["title"].strip() if h else title_of(max(said, key=lambda x: len(x[4]))[4])
+        reach = list(dict.fromkeys((names_in(home, title)[0] if h else []) + said_names))      # the name its title carries comes first
+        if not reach and last and last["reach"]: reach = [last["reach"][0]]                   # a turn that names nothing stays under the theme the session was on
+        no += 1
+        rec = {"no": no, "head": title, "said": [(first, sid, turn, words)], "kind": h.get("kind") if h and h.get("kind") in KINDS else "",
+               "status": h["status"] if h and h.get("status") in STATUSES else firmness(title if len(points) > 1 else words),   # the session heard how firm it was; one point of several is read from its own words
+               "reach": reach, "follows": follows, "taken": [[(sid, turn - 1), prev[1].splitlines()]] if took and not i else [],
+               "asked": "" if i else last_question(ans), "rejected": [],
+               "file": home / "brain" / theme_dir(reach[0] if reach else L["thoughts_file"]) / f"{first[:7]}.md"}
+        put(home, rec); print(f"record {no}", file=sys.stderr)
+    s["last"] = no; save_state(home, st); build_index(home)
 
 
 def git(home, *a, timeout=40):
@@ -681,6 +721,10 @@ def open_session(home):
     note = sync(home)
     if note: print(note)
     build_index(home)
+    today = now()[:10]; print(f"Today is {today} ({datetime.date.fromisoformat(today).strftime('%A')}).")
+    desk_text = (home / "desk.md").read_text(encoding="utf-8") if (home / "desk.md").exists() else ""
+    due = [(d, w) for d, w in re.findall(r"^- \[ \] \(.*?\) \[on (\d{4}-\d{2}-\d{2})\] \u300c(.*)\u300d$", desk_text, flags=re.M) if d <= today]
+    if due: print("\n## Due — the owner asked for these on a day that has come; raise them first, in their words\n\n" + "\n".join(f"- (for {d}) \u300c{w}\u300d" for d, w in due))
     print("\n## Desk — the owner's standing rules (follow them from the first answer) and open tasks\n"); desk(home, ["show"])
     lx = lexicon_lines(home)
     if lx: print("\n## The owner's names — speak in these names\n\n" + "\n".join(lx))
@@ -739,18 +783,21 @@ def desk(home, rest):
                 if k == n: l = l.replace("- [ ] ", "- [x] ", 1)
             out.append(l)
         f.write_text("\n".join(out) + "\n", encoding="utf-8"); print(f"desk: task {n} done"); return
-    words = clean_prompt(rest[1] if len(rest) > 1 else ""); flat = squeeze(words)
+    words = clean_prompt(rest[1] if len(rest) > 1 else ""); flat = squeeze(words); on = opt(rest, "--on")
     if not flat: sys.exit("desk: give the owner's words")
+    if on:
+        try: on = datetime.date.fromisoformat(on).isoformat()
+        except ValueError: sys.exit("desk: --on is a day, YYYY-MM-DD")
     if cmd == "rule" and has(words, L["no_rule_phrases"]):
         print("desk: not made a rule — a rule shapes how to answer (address, tone, length, order), never what to conclude. "
               "The words stay in the log as the owner's."); sys.exit(2)
-    src = next((x for x in reversed(log_lines(home)) if flat in squeeze(x[4])), None)
+    src = next((x for x in reversed(log_lines(home)) if within(words, x[4])), None)
     if not src:
         print("desk: these are not words found in the owner's log. Copy the owner's own words, exactly."); sys.exit(2)
     if flat in squeeze(text): print("desk: already there"); return
     rec = next((r for r in records(home) if any(s[1] == src[2] and s[2] == src[3] for s in r["said"])), None)
     where = f"record {rec['no']} · {src[0]}" if rec else f"{src[0]} {src[1]}"
-    line = f"- ({where}) 「{words}」" if cmd == "rule" else f"- [ ] ({where}) 「{words}」"
+    line = f"- ({where}) 「{words}」" if cmd == "rule" else f"- [ ] ({where}){' [on ' + on + ']' if on else ''} 「{words}」"
     head = "## Rules" if cmd == "rule" else "## Tasks"
     if head not in text: text = text.rstrip() + f"\n\n{head}\n"
     a, b = text.split(head, 1); nxt = b.find("\n## ")
@@ -783,15 +830,15 @@ def keep(home, rest):
         if kd not in KINDS: sys.exit("keep: kind is decision, fact, insight or todo")
         rec["kind"] = kd
     if tt:
-        if squeeze(tt) not in squeeze(text): sys.exit("keep: a title is the owner's own words from this record")
+        if not within(tt, text): sys.exit("keep: a title is the owner's own words from this record")
         rec["head"] = tt.strip()
     for nm in multi(rest, "--reach"):
         add_name(home, nm)
         if nm not in rec["reach"]: rec["reach"].append(nm)
     rj, why = opt(rest, "--reject"), opt(rest, "--why")
     if rj:
-        if squeeze(rj) not in squeeze(text): sys.exit("keep: --reject is words from this record")
-        if why and not any(squeeze(why) in squeeze(x[4]) for x in log_lines(home)): sys.exit("keep: --why is the owner's own words from the log")
+        if not within(rj, text): sys.exit("keep: --reject is words from this record")
+        if why and not any(within(why, x[4]) for x in log_lines(home)): sys.exit("keep: --why is the owner's own words from the log")
         rec["rejected"].append(f"- **Rejected ({now()})**: 「{rj}」" + (f" — 「{why}」" if why else ""))
     if rec["reach"] and rec["file"].parent.name == theme_dir(L["thoughts_file"]):   # its first name: the record moves under that theme
         old = rec["file"]; write_file(old, [r for r in parse(old) if r["no"] != no])
@@ -804,7 +851,7 @@ def record(home, rest):
     """Make a record of something the owner said in an earlier turn, or file it under a name — so they never say it twice."""
     words = clean_prompt(rest[0] if rest and not rest[0].startswith("--") else ""); flat = squeeze(words)
     if len(flat) < 4: sys.exit("record: give a stretch of the owner's own words from an earlier turn")
-    src = next((x for x in reversed(log_lines(home)) if flat in squeeze(x[4])), None)
+    src = next((x for x in reversed(log_lines(home)) if within(words, x[4])), None)
     if not src:
         print("record: these words are not in the owner's log. Copy a stretch of what they said, exactly."); sys.exit(2)
     day, hm, sid, turn, text = src; kind, status = opt(rest, "--kind"), opt(rest, "--status")
@@ -831,7 +878,7 @@ def check(home):
         if not r["said"]: bad.append(f"record {r['no']}: no stamped Said line")
         if r["kind"] and r["kind"] not in KINDS: bad.append(f"record {r['no']}: kind {r['kind']}")
         if r["status"] not in STATUSES: bad.append(f"record {r['no']}: status {r['status']}")
-        if squeeze(r["head"].rstrip("… ").lstrip("… ")) not in squeeze(" ".join(x[3] for x in r["said"])): bad.append(f"record {r['no']}: the title is not the owner's words")
+        if not within(r["head"].rstrip("… ").lstrip("… "), " ".join(x[3] for x in r["said"])): bad.append(f"record {r['no']}: the title is not the owner's words")
     print("\n".join(bad) if bad else f"check: {len(seen)} record(s) well formed"); sys.exit(1 if bad else 0)
 
 
@@ -914,7 +961,8 @@ def main():
     elif cmd == "keep": keep(home, rest)
     elif cmd == "record": record(home, rest)
     elif cmd == "title":
-        st = state(home); st["hint"] = {"title": rest[0] if rest else "", "kind": opt(rest, "--kind") or "", "name": opt(rest, "--name") or "", "status": opt(rest, "--status") or ""}; save_state(home, st); print("title: noted for this turn")
+        st = state(home); st.setdefault("hints", []).append({"title": rest[0] if rest else "", "kind": opt(rest, "--kind") or "", "name": opt(rest, "--name") or "", "status": opt(rest, "--status") or ""})
+        save_state(home, st); print("title: noted for this turn")
     elif cmd == "pass":
         st = state(home); st["pass"] = 1; save_state(home, st); print("pass: this turn stays in the log and makes no record")
     elif cmd == "name":
