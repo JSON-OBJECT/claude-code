@@ -1,0 +1,811 @@
+#!/usr/bin/env python3
+"""brain — one owner's second brain in a repository: what they say lands by itself and comes back when touched.
+
+HOME is the repository root. Everything lives in HOME/brain/ and HOME/desk.md, as plain text.
+
+  brain.py hook    <home> < hook-input.json      UserPromptSubmit: recall, then write the utterance to the log
+  brain.py land    <home> < stop-hook-input.json Stop: the turn becomes a record, the answer is kept beside it
+  brain.py open    <home>                        SessionStart: marker, sync, desk, names, where the last session stopped
+  brain.py autosave <home>                       Stop: commit brain/ and desk.md, rebase on the remote branch, push to it
+  brain.py auto    SessionStart|UserPromptSubmit|Stop < hook-input   plugin hooks: act only where brain/ exists
+  brain.py title   <home> "<owner's words>" [--kind decision|fact|insight|todo]   the point of this turn, verbatim
+  brain.py recall  <home> "<utterance>"          earlier records an utterance touches, a fixed number per tier
+  brain.py find    <home> [--theme N] [--kind K] [--status S] ["<words>" ...]
+  brain.py show    <home> <no> [<no> ...]
+  brain.py keep    <home> --to <no> [--status settled|tentative|noted] [--kind K] [--title T] [--reach NAME ...]
+                   [--reject "<owner's words in the record>" --why "<owner's words>"]
+  brain.py name    <home> <name> [<variant> [stt|renamed|name]]   a theme's name, or one more spelling of it
+  brain.py lexicon <home>                        the owner's names, how many records each has
+  brain.py desk    <home> show | rule "<owner's words>" | task "<owner's words>" | done <n>
+  brain.py forget  <home> [<session>]            take the last turn out of the working files (git history keeps it)
+  brain.py index   <home>                        rebuild brain/brain.fts5.db
+  brain.py check   <home>                        exit 1 on a malformed record
+  brain.py setup   <home> --owner NAME [--language CODE]   make a repository a brain; safe to run again
+
+LOG     brain/log/<date>.md       "- (HH:MM:SS) [s:<session> t:<turn>] 「utterance」"  — every utterance, word for word
+ANSWERS brain/answers/<date>.md   "## (HH:MM:SS) s:<session> t:<turn>" then the answer as a quote block
+RECORD  brain/<theme>/<YYYY-MM>.md
+        ## <no> · <title in the owner's words>
+        - **Said (<date> <time> · s:<session> · t:<turn>)**: 「utterance」
+        - **Kind**: decision | fact | insight | todo        (absent when the session named none)
+        - **Status**: settled | tentative | noted
+        - **Reaches**: name, name
+        - **Follows**: 12, 9
+        - **Taken (assistant's · s:<session> t:<turn>)**:   an answer the owner accepted, in full, as a quote block
+        - **Asked (assistant's)**: the answer's last open question
+        - **Rejected (<stamp>)**: 「what the owner took back」 — 「why, in their words」
+NAMES   brain/names.tsv           name <TAB> spelling <TAB> name | stt | renamed
+LOCALE  brain/locale.json         the owner's signal words; English defaults below. Written once at setup.
+TIERS   owner's words > taken answer > unreacted answer. A tier sets how many places a line may fill in a recall
+        (locale "slots", default 4 / 2 / 1). It is never a score weight.
+"""
+import datetime, json, math, os, pathlib, re, shutil, sqlite3, subprocess, sys, unicodedata
+
+KINDS = ("decision", "fact", "insight", "todo")
+STATUSES = ("settled", "tentative", "noted")
+RESERVED = ("log", "answers", "canon")
+DEFAULT_LOCALE = {
+    "language": "en", "min_chars": 20, "title_chars": 40, "chat_max_chars": 60, "adopt_max_words": 2,
+    "settled_signals": ["we will", "i've decided", "decided", "definitely", "for sure"],
+    "tentative_signals": ["maybe", "i think", "probably", "not sure", "for now"],
+    "adopt_phrases": ["yes", "right", "exactly", "agreed", "good", "okay", "let's go with that", "that's it"],
+    "reserve_words": ["but", "however", "though", "except"],
+    "memory_phrases": ["what did i say", "where were we", "did i say", "remind me what"],
+    "chat_phrases": ["got to go", "see you", "talk later", "good night", "thanks", "hello"],
+    "off_record_phrases": ["off the record", "don't keep this", "do not keep this", "don't record this"],
+    "forget_phrases": ["delete that", "scratch that", "forget that last"],
+    "naming_regex": ["(?:call (?:it|this|that) |name (?:it|this|that) )([\\w-]+(?: [\\w-]+){0,3}?)(?= from now| from here| going forward| for short|[,.!?]|$)"],
+    "naming_drop": ["the", "a", "an", "my", "our"],
+    "no_rule_phrases": ["agree with me", "don't disagree", "never disagree", "always agree"],
+    "title_drop_leading": ["uh", "um", "so", "well", "okay"], "tail_drop": [],
+    "request_tail": ["explain", "tell me", "show me", "break it down"], "request_helpers": ["please"],
+    "reaction_phrases": ["interesting", "makes sense", "that's hard"],
+    "particles": "", "suffixes": [],
+    "stopwords": ["the", "a", "an", "and", "or", "but", "of", "to", "in", "on", "at", "is", "are", "was", "it", "this", "that",
+                  "he", "she", "they", "we", "you", "i", "me", "my", "as", "if", "not", "be", "so", "for", "with", "what", "about"],
+    "thoughts_file": "thoughts", "slots": [4, 2, 1], "unnamed_ask": 8, "unnamed_ask_days": 14,
+}
+L = dict(DEFAULT_LOCALE)
+SAID = re.compile(r"^- \*\*Said \((\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) · s:(\w+) · t:(\d+)\)\*\*: 「(.*)」$")
+LOGLINE = re.compile(r"^- \((\d{2}:\d{2}:\d{2})\) \[s:(\w+) t:(\d+)\] 「(.*)」$")
+ANSHEAD = re.compile(r"^## \((\d{2}:\d{2}:\d{2})\) s:(\w+) t:(\d+)$")
+HEAD = re.compile(r"^## (\d+) · (.*)$")
+TAKEN = re.compile(r"^- \*\*Taken \(assistant's · s:(\w+) t:(\d+)\)\*\*:$")
+
+
+def squeeze(s):
+    return re.sub(r"\s+", "", unicodedata.normalize("NFC", s)).lower()
+
+
+def now():
+    return os.environ.get("BRAIN_NOW") or datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def opt(rest, name, default=None):
+    return rest[rest.index(name) + 1] if name in rest and rest.index(name) + 1 < len(rest) else default
+
+
+def multi(rest, name):
+    return [rest[i + 1] for i, x in enumerate(rest[:-1]) if x == name]
+
+
+def load_locale(home):
+    f = home / "brain" / "locale.json"
+    if f.exists():
+        try: L.update({k: v for k, v in json.loads(f.read_text(encoding="utf-8")).items() if k in DEFAULT_LOCALE})
+        except Exception: pass
+
+
+def state(home):
+    f = home / "brain" / "log" / ".state"
+    try: return json.loads(f.read_text(encoding="utf-8"))
+    except Exception: return {}
+
+
+def save_state(home, st):
+    d = home / "brain" / "log"; d.mkdir(parents=True, exist_ok=True)
+    (d / ".state").write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
+
+
+def sid_of(inp):
+    return (re.sub(r"\W", "", str(inp.get("session_id") or "local"))[:8]) or "local"
+
+
+# ---------------------------------------------------------------- files
+
+def log_lines(home):
+    """[(date, time, session, turn, text)] oldest first."""
+    out = []; d = home / "brain" / "log"
+    for f in (sorted(d.glob("*.md")) if d.is_dir() else []):
+        for l in f.read_text(encoding="utf-8").splitlines():
+            m = LOGLINE.match(l)
+            if m: out.append((f.stem, m[1], m[2], int(m[3]), m[4]))
+    return out
+
+
+def answers(home):
+    """{(session, turn): (stamp, text)}"""
+    out = {}; d = home / "brain" / "answers"
+    for f in (sorted(d.glob("*.md")) if d.is_dir() else []):
+        key = None; buf = []
+        for l in f.read_text(encoding="utf-8").splitlines() + ["## (00:00:00) s:end t:0"]:
+            m = ANSHEAD.match(l)
+            if m:
+                if key: out[key[1:]] = (f"{f.stem} {key[0]}", "\n".join(buf).strip())
+                key, buf = (m[1], m[2], int(m[3])), []
+            elif key is not None: buf.append(l[2:] if l.startswith("> ") else "" if l == ">" else l)
+    out.pop(("end", 0), None)
+    return out
+
+
+def record_files(home):
+    b = home / "brain"
+    return sorted(p for p in b.glob("*/*.md") if p.parent.name not in RESERVED) if b.is_dir() else []
+
+
+def parse(path):
+    recs = []; cur = None
+    for l in path.read_text(encoding="utf-8").splitlines():
+        m = HEAD.match(l)
+        if m:
+            cur = {"no": int(m[1]), "head": m[2], "file": path, "lines": [], "said": [], "kind": "", "status": "noted",
+                   "reach": [], "follows": [], "taken": [], "asked": "", "rejected": []}
+            recs.append(cur); continue
+        if cur is None: continue
+        cur["lines"].append(l)
+        s = SAID.match(l); t = TAKEN.match(l)
+        if s: cur["said"].append((s[1], s[2], int(s[3]), s[4]))
+        elif t: cur["taken"].append([(t[1], int(t[2])), []])
+        elif l.startswith("  > ") or l == "  >":
+            if cur["taken"]: cur["taken"][-1][1].append(l[4:])
+        elif l.startswith("- **Kind**: "): cur["kind"] = l[12:].strip()
+        elif l.startswith("- **Status**: "): cur["status"] = l[14:].strip()
+        elif l.startswith("- **Reaches**: "): cur["reach"] = [x.strip() for x in l[15:].split(",") if x.strip()]
+        elif l.startswith("- **Follows**: "): cur["follows"] = [int(x) for x in re.findall(r"\d+", l[15:])]
+        elif l.startswith("- **Asked (assistant's)**: "): cur["asked"] = l[27:].strip()
+        elif l.startswith("- **Rejected ("): cur["rejected"].append(l)
+    return recs
+
+
+def records(home):
+    return [r for f in record_files(home) for r in parse(f)]
+
+
+def render(r):
+    out = [f"## {r['no']} · {r['head']}"]
+    for stamp, sid, turn, text in r["said"]: out.append(f"- **Said ({stamp} · s:{sid} · t:{turn})**: 「{text}」")
+    if r["kind"]: out.append(f"- **Kind**: {r['kind']}")
+    out.append(f"- **Status**: {r['status']}")
+    if r["reach"]: out.append("- **Reaches**: " + ", ".join(r["reach"]))
+    if r["follows"]: out.append("- **Follows**: " + ", ".join(str(x) for x in r["follows"]))
+    for (sid, turn), lines in r["taken"]:
+        out.append(f"- **Taken (assistant's · s:{sid} t:{turn})**:")
+        out += [("  > " + x) if x else "  >" for x in lines]
+    if r["asked"]: out.append(f"- **Asked (assistant's)**: {r['asked']}")
+    out += r["rejected"]
+    return "\n".join(out) + "\n"
+
+
+def write_file(path, recs):
+    if not recs:
+        path.unlink(missing_ok=True); return
+    name = path.parent.name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"# {name} — {path.stem}\n\n" + "\n".join(render(r) for r in sorted(recs, key=lambda x: x["no"])), encoding="utf-8")
+
+
+def put(home, rec):
+    """Write one record back into its file (new or changed)."""
+    f = rec["file"]; recs = [r for r in (parse(f) if f.exists() else []) if r["no"] != rec["no"]] + [rec]
+    write_file(f, recs)
+
+
+def theme_dir(name):
+    s = re.sub(r"[\\/:*?\"<>|\x00-\x1f]", "", unicodedata.normalize("NFC", name)).strip().replace(" ", "-") or L["thoughts_file"]
+    return s + "_" if s in RESERVED else s
+
+
+# ---------------------------------------------------------------- names
+
+def names_of(home):
+    f = home / "brain" / "names.tsv"; out = []
+    for l in (f.read_text(encoding="utf-8").splitlines() if f.exists() else []):
+        x = [c.strip() for c in l.split("\t")]
+        if len(x) >= 2 and x[0] and x[1] and not l.startswith("#"): out.append((x[0], x[1], x[2] if len(x) > 2 else "stt"))
+    return out
+
+
+def names_in(home, text):
+    """Names an utterance carries, spaces ignored, longest spelling first; a dictation spelling counts as its name.
+    Returns (names, lineage): lineage adds the names each was renamed from or to."""
+    rows = names_of(home); flat = squeeze(text); found = []
+    spell = [(r[0], r[0]) for r in rows] + [(r[1], r[0]) for r in rows]
+    for sp, nm in sorted(set(spell), key=lambda x: -len(squeeze(x[0]))):
+        k = squeeze(sp)
+        if k and k in flat:
+            flat = flat.replace(k, " ")
+            if nm not in found: found.append(nm)
+    line = set(found)
+    for _ in range(3):
+        line |= {r[1] for r in rows if r[2] == "renamed" and r[0] in line} | {r[0] for r in rows if r[2] == "renamed" and r[1] in line}
+    return found, sorted(line - set(found))
+
+
+def add_name(home, name, variant=None, kind="name"):
+    f = home / "brain" / "names.tsv"; f.parent.mkdir(parents=True, exist_ok=True)
+    variant = variant or name
+    if any(r[0] == name and squeeze(r[1]) == squeeze(variant) for r in names_of(home)): return False
+    if not f.exists(): f.write_text("# name\tspelling\tkind (name | stt | renamed)\n", encoding="utf-8")
+    with open(f, "a", encoding="utf-8") as h: h.write(f"{name}\t{variant}\t{kind}\n")
+    return True
+
+
+# ---------------------------------------------------------------- index and recall
+
+def signature(home):
+    b = home / "brain"; fs = record_files(home) + sorted((b / "log").glob("*.md")) + sorted((b / "answers").glob("*.md")) + [b / "names.tsv"]
+    return "|".join(f"{p.name}:{p.stat().st_mtime_ns}:{p.stat().st_size}" for p in fs if p.exists())
+
+
+def build_index(home):
+    db = home / "brain" / "brain.fts5.db"; db.parent.mkdir(parents=True, exist_ok=True)
+    for x in (db, db.with_name(db.name + "-journal")): x.unlink(missing_ok=True)
+    c = sqlite3.connect(db)
+    c.execute("create virtual table rows using fts5(tier unindexed, ref unindexed, stamp unindexed, heading, reaches, said, flat, tokenize='trigram')")
+    c.execute("create table meta(k text primary key, v text)")
+    recs = records(home); kept = set(); taken = set()
+    for r in recs:
+        text = " ".join(t for _, _, _, t in r["said"]); keys = " ".join(x for x in (r["kind"], r["status"]) if x)
+        for st, sid, turn, _ in r["said"]: kept.add((sid, turn))
+        c.execute("insert into rows values('record',?,?,?,?,?,?)", (str(r["no"]), r["said"][0][0] if r["said"] else "", r["head"] + " " + keys,
+                  ", ".join(r["reach"]), text, squeeze(r["head"] + text)))
+        for key, lines in r["taken"]:
+            taken.add(tuple(key)); body = " ".join(lines)
+            c.execute("insert into rows values('taken',?,?,?,?,?,?)", (str(r["no"]), f"s:{key[0]} t:{key[1]}", "", ", ".join(r["reach"]), body[:4000], squeeze(body[:4000])))
+    for day, hm, sid, turn, text in log_lines(home):
+        if (sid, turn) in kept: continue
+        c.execute("insert into rows values('said',?,?,?,?,?,?)", (f"{day} {hm}", f"{day} {hm}", "", "", text, squeeze(text)))
+    for (sid, turn), (stamp, body) in answers(home).items():
+        if (sid, turn) in taken or not body: continue
+        c.execute("insert into rows values('answer',?,?,?,?,?,?)", (f"s:{sid} t:{turn}", stamp, "", "", body[:4000], squeeze(body[:4000])))
+    c.execute("insert into meta values('sig', ?)", (signature(home),))
+    c.commit(); c.close()
+    return len(recs)
+
+
+def index(home):
+    db = home / "brain" / "brain.fts5.db"
+    if db.exists():
+        try:
+            c = sqlite3.connect(db); sig = c.execute("select v from meta where k='sig'").fetchone(); c.close()
+            if sig and sig[0] == signature(home): return db
+        except Exception: pass
+    build_index(home)
+    return db
+
+
+def terms_of(text):
+    out = []; part, suf, stop = L["particles"], tuple(L["suffixes"]), {x.lower() for x in L["stopwords"]}
+    for w in re.findall(r"\w+", unicodedata.normalize("NFC", text)):
+        for v in {w, w.rstrip(part) if part else w} | {w[:-len(x)] for x in suf if len(w) > len(x) + 1 and w.endswith(x)}:
+            if len(v) >= 2 and v not in out and v.lower() not in stop: out.append(v)
+    return out
+
+
+def recall(home, text):
+    """{tier: [(ref, stamp, heading, snippet, hits, strong)]}, at most slots[tier] each: owner's words, taken answers, unreacted answers."""
+    c = sqlite3.connect(index(home)); n = c.execute("select count(*) from rows").fetchone()[0] or 1
+    found, lineage = names_in(home, text); expanded = set(found + lineage)
+    terms = terms_of(text + " " + " ".join(found + lineage))
+    def scan(cutoff):
+        score, why, strong = {}, {}, set()
+        for t in terms:
+            if len(t) >= 3:
+                q = '"' + t.replace('"', '""') + '"'
+                hits = c.execute("select rowid, -bm25(rows, 0, 0, 0, 6.0, 5.0, 2.0, 1.0) from rows where rows match ?", (q,)).fetchall()
+            else:
+                hits = [(r, 1.0) for (r,) in c.execute("select rowid from rows where instr(heading||' '||reaches||' '||said, ?) > 0", (t,))]
+            named = {r for (r,) in c.execute("select rowid from rows where instr(', '||reaches||',', ?) > 0", (", " + t + ",",))} if t in expanded else set()
+            for r in named:
+                score[r] = score.get(r, 0) + 8; why.setdefault(r, []).append(t); strong.add(r)
+            hits = [(r, b) for r, b in hits if r not in named]
+            if not hits or (cutoff and len(hits) > max(3, n * 0.5)): continue
+            idf = math.log(1 + n / len(hits))
+            for r, b in hits:
+                score[r] = score.get(r, 0) + idf * (1 + min(b, 3)); why.setdefault(r, []).append(t)
+                if c.execute("select instr(heading||' '||reaches, ?) from rows where rowid=?", (t, r)).fetchone()[0]: strong.add(r)
+        return score, why, strong
+    score, why, strong = scan(True)
+    if not score: score, why, strong = scan(False)        # every word is everywhere: a vault about one thing still answers
+    def stems(ws):
+        out = []
+        for w in sorted(ws, key=len):
+            if not any(w.startswith(o) for o in out): out.append(w)
+        return out
+    ok = {r: s for r, s in score.items() if r in strong or len(stems(why[r])) >= 2}
+    slots = dict(zip(("owner", "taken", "answer"), list(L["slots"]) + [4, 2, 1][len(L["slots"]):]))
+    out = {"owner": [], "taken": [], "answer": []}; seen = set(); me = squeeze(text)
+    for r, _ in sorted(ok.items(), key=lambda x: -x[1]):
+        tier, ref, stamp, head, said = c.execute("select tier, ref, stamp, heading, said from rows where rowid=?", (r,)).fetchone()
+        t = "owner" if tier in ("record", "said") else tier
+        if len(out[t]) >= slots[t]: continue
+        k = squeeze(said)
+        if k == me or k in seen: continue
+        seen.add(k)
+        at = min([said.find(w) for w in why[r] if said.find(w) >= 0] or [0])
+        snip = ("…" if at > 50 else "") + said[max(0, at - 50):at + 110].replace("\n", " ") + ("…" if len(said) > at + 110 else "")
+        out[t].append((tier, ref, stamp, head, snip, why[r], r in strong))
+    c.close()
+    return out
+
+
+def print_recall(home, text):
+    got = recall(home, text); recs = {str(r["no"]): r for r in records(home)} if got["owner"] or got["taken"] else {}
+    if got["owner"]:
+        print("Earlier words of the owner that this utterance touches (their own, with when they said them):")
+        for tier, ref, stamp, head, snip, why, _ in got["owner"]:
+            if tier == "record":
+                r = recs.get(ref); tag = " · ".join(x for x in (stamp, r["status"] if r else "", r["kind"] if r else "") if x)
+                print(f"- record {ref} ({tag}) 「{r['head'] if r else head}」 — {snip}  [hit: {', '.join(why)}]")
+            else: print(f"- said {stamp}, not a record — {snip}  [hit: {', '.join(why)}]")
+    if got["taken"]:
+        print("Answers the owner took up (the assistant's words, accepted by the owner):")
+        for _, ref, stamp, _, snip, why, _ in got["taken"]: print(f"- taken answer on record {ref} ({stamp}) — {snip}  [hit: {', '.join(why)}]")
+    if got["answer"]:
+        print("What the assistant said then (an account of that turn, never evidence about the subject):")
+        for _, ref, stamp, _, snip, why, _ in got["answer"]: print(f"- unreacted answer ({stamp} · {ref}) — {snip}  [hit: {', '.join(why)}]")
+    if not any(got.values()) and len(squeeze(text)) >= int(L["min_chars"]):
+        print("brain: no earlier record touches these words. If the owner asks what they said before, say none was found; do not guess.")
+    return got
+
+
+# ---------------------------------------------------------------- titles and signals
+
+def strip_plea(x, tails):
+    helpers = "|".join(re.escape(h) for h in L["request_helpers"]) or "(?!)"
+    for w in sorted(tails, key=len, reverse=True):
+        m = re.search(r"\s*\S*" + re.escape(w) + r"\S*(?:\s+(?:" + helpers + r"))?[?.!\s]*$", x)
+        if m: return x[:m.start()].rstrip(" ,")
+    return x
+
+
+def title_of(text):
+    """A record's title from the owner's words: a sentence said twice, else the last claim, else the first question,
+    else a request without its request tail. A long unpunctuated run gives its tail."""
+    n = int(L["title_chars"]); t = text.strip()
+    drop = [re.escape(w) for w in L["title_drop_leading"]]
+    def clean(x):
+        x = x.strip()
+        if drop: x = re.sub(r"^(?:(?:" + "|".join(drop) + r")[\s,.]+)+", "", x + " ").strip() or x
+        return x
+    sents = [clean(x) for x in re.split(r"(?<=[.?!。？])\s+", t) if x.strip()]
+    if len(sents) > 1:
+        seen = {}
+        for x in sents: seen[squeeze(x)] = seen.get(squeeze(x), 0) + 1
+        rep = [x for x in sents if seen[squeeze(x)] > 1]
+        req = [squeeze(w) for w in L["request_tail"]]; rea = [squeeze(w) for w in L["reaction_phrases"]]
+        ask = lambda x: x.rstrip().endswith(("?", "？"))
+        plea = lambda x: any(w in squeeze(x)[-(len(w) + 8):] for w in req)
+        feel = lambda x: any(w in squeeze(x) for w in rea) and len(squeeze(x)) <= 20
+        stm = [x for x in sents if not ask(x) and not plea(x) and not feel(x)]
+        qs = [x for x in sents if ask(x) and not feel(x)]
+        pick = rep[0] if rep else stm[-1] if stm else qs[0] if qs else strip_plea(sents[0], L["request_tail"]) or sents[0]
+    else:
+        pick = sents[0] if sents else t
+        cut = strip_plea(pick, L["request_tail"])
+        if len(squeeze(cut)) > 8: pick = cut
+        if len(pick) > n * 2: return "… " + pick[-n:].split(" ", 1)[-1]
+    return pick if len(pick) <= n else pick[:n].rsplit(" ", 1)[0] + " …"
+
+
+def has(text, phrases):
+    flat = squeeze(text)
+    return any(squeeze(p) and squeeze(p) in flat for p in phrases)
+
+
+def adopts(words):
+    """The owner takes up the last answer: a word of theirs for yes opens the turn, with no reservation right after it."""
+    w = " " + re.sub(r"[.,!?。？]", " ", re.sub(r"\s+", " ", unicodedata.normalize("NFC", words))).strip().lower() + " "
+    drop = sorted((x.lower() for x in L["title_drop_leading"]), key=len, reverse=True)
+    while True:
+        k = next((d for d in drop if w.startswith(" " + d + " ")), None)
+        if not k: break
+        w = w[len(k) + 1:]
+    head = " " + " ".join(w.split()[:int(L["adopt_max_words"]) + 2]) + " "
+    for x in sorted(L["adopt_phrases"], key=len, reverse=True):
+        m = re.search(r" " + re.escape(x.lower()) + r" ", head)
+        if m and len(head[:m.start()].split()) < int(L["adopt_max_words"]):
+            near = squeeze(w[m.end() - 1: m.end() + 14])
+            return not any(squeeze(t) and near.startswith(squeeze(t)) for t in list(L["reserve_words"]) + list(L["tentative_signals"]))
+    return False
+
+
+def last_question(ans):
+    q = [l.strip().lstrip("*- ").strip() for l in ans.strip().splitlines() if not l.lstrip().startswith(">") and l.strip().rstrip("*").endswith(("?", "？"))]
+    return re.split(r"(?<=[.!?。？])\s+", re.sub(r"[*_`]", "", q[-1]))[-1][:300] if q and q[-1] else ""
+
+
+# ---------------------------------------------------------------- hooks
+
+def clean_prompt(text):
+    text = re.sub(r"\s*\n\s*", " ", unicodedata.normalize("NFC", text or "")).replace("「", "『").replace("」", "』").strip()
+    return re.sub(r"^/[\w:.\-]+\s*", "", text)          # "/command words": the command is for the tool, the words are the owner's
+
+
+def hook(home, raw):
+    try: inp = json.loads(raw or "{}")
+    except Exception: inp = {}
+    text = clean_prompt(inp.get("prompt")); sid = sid_of(inp)
+    if not text: return
+    st = state(home); s = st.setdefault("sessions", {}).setdefault(sid, {"turn": 0}); s["turn"] += 1; st.pop("hint", None)
+    if has(text, L["forget_phrases"]):
+        gone = forget_last(home, sid, st)
+        s["off"] = s["turn"]; save_state(home, st)
+        print("brain: " + ("the last turn was taken out of the working files. Tell the owner once that git history still holds it."
+                           if gone else "there was no earlier turn of this session to take out."))
+        return
+    if has(text, L["off_record_phrases"]):
+        s["off"] = s["turn"]; save_state(home, st)
+        print("brain: this turn is off the record — nothing of it is written, the answer included.")
+        return
+    got = print_recall(home, text)
+    s["recalled"] = [int(ref) for tier, ref, *_, strong in got["owner"] if tier == "record" and strong]
+    stamp = now(); day, hm = stamp.split(" ")
+    d = home / "brain" / "log"; d.mkdir(parents=True, exist_ok=True)
+    with open(d / f"{day}.md", "a", encoding="utf-8") as f: f.write(f"- ({hm}) [s:{sid} t:{s['turn']}] 「{text}」\n")
+    save_state(home, st)
+
+
+def forget_last(home, sid, st=None):
+    """Take the last turn of a session out of the log, the answers and the records. Git history is not rewritten."""
+    lines = [x for x in log_lines(home) if x[2] == sid]
+    if not lines: return False
+    day, hm, _, turn, _ = lines[-1]
+    f = home / "brain" / "log" / f"{day}.md"
+    keep = [l for l in f.read_text(encoding="utf-8").splitlines() if not ((m := LOGLINE.match(l)) and m[2] == sid and int(m[3]) == turn)]
+    f.write_text("\n".join(keep) + ("\n" if keep else ""), encoding="utf-8") if keep else f.unlink()
+    drop_answer(home, sid, turn)
+    for p in record_files(home):
+        recs = parse(p); out = []; changed = False
+        for r in recs:
+            n = len(r["said"]); r["said"] = [x for x in r["said"] if not (x[1] == sid and x[2] == turn)]
+            k = len(r["taken"]); r["taken"] = [x for x in r["taken"] if tuple(x[0]) != (sid, turn)]
+            changed |= n != len(r["said"]) or k != len(r["taken"])
+            if r["said"]: out.append(r)
+        if changed: write_file(p, out)
+    if st is not None:
+        s = st.get("sessions", {}).get(sid, {})
+        if s.get("last") and not any(r["no"] == s["last"] for r in records(home)): s.pop("last", None)
+    build_index(home)
+    return True
+
+
+def drop_answer(home, sid, turn):
+    d = home / "brain" / "answers"
+    for f in (sorted(d.glob("*.md")) if d.is_dir() else []):
+        out = []; skip = False; hit = False
+        for l in f.read_text(encoding="utf-8").splitlines():
+            m = ANSHEAD.match(l)
+            if m: skip = m[2] == sid and int(m[3]) == turn; hit |= skip
+            if not skip: out.append(l)
+        if hit: f.write_text("\n".join(out).rstrip() + "\n", encoding="utf-8") if any(x.strip() for x in out) else f.unlink()
+
+
+def land(home, raw):
+    """Stop: this turn's utterance becomes a record (no model), the answer is kept beside it, a yes takes the last answer."""
+    try: inp = json.loads(raw or "{}")
+    except Exception: inp = {}
+    sid = sid_of(inp); st = state(home); s = st.setdefault("sessions", {}).setdefault(sid, {"turn": 0}); turn = s["turn"]
+    if not turn or s.get("landed") == turn: return
+    s["landed"] = turn
+    if s.get("off") == turn: save_state(home, st); return
+    ans = (inp.get("last_assistant_message") or "").strip(); stamp = now(); day, hm = stamp.split(" ")
+    said = [x for x in log_lines(home) if x[2] == sid and x[3] == turn]
+    if ans and said:
+        d = home / "brain" / "answers"; d.mkdir(parents=True, exist_ok=True)
+        with open(d / f"{day}.md", "a", encoding="utf-8") as f:
+            f.write(f"## ({hm}) s:{sid} t:{turn}\n" + "\n".join((("> " + l) if l.strip() else ">") for l in ans.splitlines()) + "\n\n")
+    hint = st.pop("hint", None) or {}
+    if not said: save_state(home, st); return
+    words = " ".join(x[4] for x in said); flat = squeeze(words); first = f"{said[0][0]} {said[0][1]}"
+    is_chat = len(words) <= int(L["chat_max_chars"]) and has(words, L["chat_phrases"])
+    is_path = bool(re.search(r"https?://|(?:^|\s)~?/[\w.\-]+/[\w.\-/]+", words))
+    prev = answers(home).get((sid, turn - 1)); took = bool(prev and prev[1] and adopts(words))
+    rest = flat
+    for x in sorted(L["adopt_phrases"], key=len, reverse=True): rest = rest.replace(squeeze(x), "")
+    only_yes = took and len(rest) < int(L["min_chars"])
+    recs = records(home); last = next((r for r in recs if r["no"] == s.get("last")), None)
+    if only_yes and last:                                  # "yes": the answer joins the record the session was on
+        last["said"].append((first, sid, turn, words)); last["taken"].append([(sid, turn - 1), prev[1].splitlines()])
+        put(home, last); save_state(home, st); build_index(home); return
+    if not only_yes and (is_chat or is_path or has(words, L["memory_phrases"]) or len(flat) < int(L["min_chars"])):
+        save_state(home, st); build_index(home); return
+    coined = []
+    for rx in L["naming_regex"]:
+        for m in re.finditer(rx, words, flags=re.I):
+            w = m.group(1).split()
+            while w and w[0].lower() in [x.lower() for x in L["naming_drop"]]: w = w[1:]
+            nm = " ".join(w).strip(" ,.?!")
+            if 1 < len(nm) <= 30 and nm not in coined: coined.append(nm)
+    for nm in coined: add_name(home, nm)
+    reach, _ = names_in(home, words)
+    title, kind = title_of(max(said, key=lambda x: len(x[4]))[4]), ""
+    h = (hint.get("title") or "").strip()
+    if 2 <= len(h) <= 60 and squeeze(h) in flat:           # the session's pick counts only when it is the owner's own words
+        title = h; kind = hint.get("kind") if hint.get("kind") in KINDS else ""
+    status = "tentative" if has(words, L["tentative_signals"]) else "settled" if has(words, L["settled_signals"]) else "noted"
+    follows = list(dict.fromkeys(([s["last"]] if s.get("last") else []) + [n for n in s.get("recalled", [])]))
+    rec = {"no": max([r["no"] for r in recs] or [0]) + 1, "head": title, "said": [(first, sid, turn, words)], "kind": kind, "status": status,
+           "reach": reach, "follows": follows, "taken": [[(sid, turn - 1), prev[1].splitlines()]] if took else [],
+           "asked": last_question(ans), "rejected": [],
+           "file": home / "brain" / theme_dir(reach[0] if reach else L["thoughts_file"]) / f"{first[:7]}.md"}
+    put(home, rec); s["last"] = rec["no"]; save_state(home, st); build_index(home)
+    print(f"record {rec['no']}", file=sys.stderr)
+
+
+def git(home, *a, timeout=40):
+    try: return subprocess.run(["git", "-C", str(home)] + list(a), capture_output=True, text=True, timeout=timeout)
+    except Exception as e: return subprocess.CompletedProcess(a, 1, "", str(e))
+
+
+def branch_of(home):
+    if os.environ.get("BRAIN_BRANCH"): return os.environ["BRAIN_BRANCH"]
+    r = git(home, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")
+    return r.stdout.strip().split("/", 1)[1] if r.returncode == 0 and "/" in r.stdout else "main"
+
+
+def autosave(home):
+    """Commit what landed and push it to the remote's main line. A cloud session's machine goes away; the files must not."""
+    if git(home, "rev-parse", "-q", "--verify", "HEAD").returncode: return     # no first commit yet: still being set up
+    for x in ("brain", "desk.md"):
+        if (home / x).exists(): git(home, "add", "-A", x)
+    if git(home, "diff", "--cached", "--quiet").returncode:
+        git(home, "commit", "-qm", "brain: " + now()[:16])
+    if git(home, "remote", "get-url", "origin").returncode: return
+    b = branch_of(home)
+    ahead = git(home, "rev-list", "--count", f"origin/{b}..HEAD").stdout.strip()
+    if ahead in ("", "0") and git(home, "rev-parse", "-q", "--verify", f"origin/{b}").returncode == 0: return
+    git(home, "pull", "-q", "--rebase", "--autostash", "origin", b)
+    r = git(home, "push", "-q", "origin", f"HEAD:{b}")
+    if r.returncode: print("brain: push failed — " + (r.stderr.strip().splitlines() or ["unknown"])[-1], file=sys.stderr)
+
+
+def sync(home):
+    if os.environ.get("BRAIN_NO_SYNC") or git(home, "remote", "get-url", "origin").returncode: return ""
+    b = branch_of(home)
+    if git(home, "fetch", "-q", "origin", b, timeout=25).returncode: return "brain: could not reach the remote; working from the local copy."
+    behind = git(home, "rev-list", "--count", f"HEAD..origin/{b}").stdout.strip()
+    if behind in ("", "0"): return ""
+    r = git(home, "merge", "-q", "--ff-only", f"origin/{b}")
+    if r.returncode: r = git(home, "rebase", "-q", "--autostash", f"origin/{b}")
+    return f"brain: caught up with {behind} commit(s) from the remote." if r.returncode == 0 else "brain: the remote is ahead and could not be merged; tell the owner."
+
+
+def open_session(home):
+    owner = ""
+    m = re.search(r"the brain of (.+?)\. ", (home / "CLAUDE.md").read_text(encoding="utf-8")) if (home / "CLAUDE.md").exists() else None
+    if m: owner = m[1]
+    print(f"brain: landing is on{' (owner: ' + owner + ')' if owner else ''}. Every utterance is written to brain/log, records to brain/<theme>.")
+    note = sync(home)
+    if note: print(note)
+    build_index(home)
+    print("\n## Desk — the owner's standing rules (follow them from the first answer) and open tasks\n"); desk(home, ["show"])
+    lx = lexicon_lines(home)
+    if lx: print("\n## The owner's names — speak in these names\n\n" + "\n".join(lx))
+    recs = sorted(records(home), key=lambda r: r["said"][-1][0] if r["said"] else "")
+    if recs:
+        print("\n## Where the last session stopped — offer in one sentence to go on from here\n"); print(render(recs[-1]))
+    st = state(home); loose = [r for r in recs if not r["reach"]]
+    if len(loose) >= int(L["unnamed_ask"]):
+        today = now()[:10]; last = st.get("asked_name", "")
+        if not last or (datetime.date.fromisoformat(today) - datetime.date.fromisoformat(last)).days >= int(L["unnamed_ask_days"]):
+            freq = {}
+            for r in loose:
+                for t in set(terms_of(" ".join(x[3] for x in r["said"]))): freq[t] = freq.get(t, 0) + 1
+            top = [t for t, n in sorted(freq.items(), key=lambda x: -x[1]) if n >= 3][:5]
+            if top:
+                print(f"\nbrain: {len(loose)} records have no theme yet. Ask the owner once, in one sentence, whether to give a name to what they "
+                      f"keep coming back to (their frequent words: {', '.join(top)}). Only the owner names a theme.")
+                st["asked_name"] = today; save_state(home, st)
+
+
+def auto(event, raw):
+    """The plugin's hooks call this in every project; it acts only where brain/ exists, and steps aside when the
+    repository wires brain.py into its own settings."""
+    home = pathlib.Path(os.environ.get("CLAUDE_PROJECT_DIR") or ".")
+    if not (home / "brain").is_dir(): return
+    sf = home / ".claude" / "settings.json"
+    if sf.exists() and "brain.py" in sf.read_text(encoding="utf-8", errors="ignore"): return
+    load_locale(home)
+    if event == "SessionStart": open_session(home)
+    elif event == "UserPromptSubmit": hook(home, raw)
+    elif event == "Stop": land(home, raw); autosave(home)
+
+
+# ---------------------------------------------------------------- commands for the session
+
+def lexicon_lines(home):
+    recs = records(home); out = []
+    for nm in dict.fromkeys(r[0] for r in names_of(home)):
+        mine = [r for r in recs if nm in r["reach"]]; sp = [r[1] for r in names_of(home) if r[0] == nm and r[1] != nm]
+        out.append(f"- {nm} — {len(mine)} record(s)" + (f"; also heard as {', '.join(sp)}" if sp else "")
+                   + (f"; last: 「{mine[-1]['head']}」" if mine else ""))
+    return out
+
+
+def desk(home, rest):
+    f = home / "desk.md"; cmd = rest[0] if rest else "show"
+    text = f.read_text(encoding="utf-8") if f.exists() else "# Desk\n\n## Rules\n\n## Tasks\n"
+    if cmd == "show":
+        body = text.split("## Rules", 1)[-1]
+        print(("## Rules" + body).strip() if re.search(r"^- ", body, flags=re.M) else "(no rules or tasks yet)"); return
+    if cmd == "done":
+        n = int(rest[1]); k = 0; out = []
+        for l in text.splitlines():
+            if l.startswith("- [ ] "):
+                k += 1
+                if k == n: l = l.replace("- [ ] ", "- [x] ", 1)
+            out.append(l)
+        f.write_text("\n".join(out) + "\n", encoding="utf-8"); print(f"desk: task {n} done"); return
+    words = clean_prompt(rest[1] if len(rest) > 1 else ""); flat = squeeze(words)
+    if not flat: sys.exit("desk: give the owner's words")
+    if cmd == "rule" and has(words, L["no_rule_phrases"]):
+        print("desk: not made a rule — a rule shapes how to answer (address, tone, length, order), never what to conclude. "
+              "The words stay in the log as the owner's."); sys.exit(2)
+    src = next((x for x in reversed(log_lines(home)) if flat in squeeze(x[4])), None)
+    if not src:
+        print("desk: these are not words found in the owner's log. Copy the owner's own words, exactly."); sys.exit(2)
+    if flat in squeeze(text): print("desk: already there"); return
+    rec = next((r for r in records(home) if any(s[1] == src[2] and s[2] == src[3] for s in r["said"])), None)
+    where = f"record {rec['no']} · {src[0]}" if rec else f"{src[0]} {src[1]}"
+    line = f"- ({where}) 「{words}」" if cmd == "rule" else f"- [ ] ({where}) 「{words}」"
+    head = "## Rules" if cmd == "rule" else "## Tasks"
+    if head not in text: text = text.rstrip() + f"\n\n{head}\n"
+    a, b = text.split(head, 1); nxt = b.find("\n## ")
+    b = (b[:nxt].rstrip() + "\n" + line + "\n" + b[nxt:]) if nxt >= 0 else (b.rstrip() + "\n" + line + "\n")
+    f.write_text(a + head + b, encoding="utf-8"); print(f"desk: {cmd} kept ({where})")
+
+
+def find(home, rest):
+    theme, kind, status = opt(rest, "--theme"), opt(rest, "--kind"), opt(rest, "--status")
+    skip = {i + 1 for i, x in enumerate(rest) if x in ("--theme", "--kind", "--status")}
+    words = [x for i, x in enumerate(rest) if not x.startswith("--") and i not in skip]
+    for r in sorted(records(home), key=lambda r: r["no"]):
+        body = squeeze(r["head"] + " ".join(x[3] for x in r["said"]) + " ".join(r["reach"]))
+        if theme and theme not in r["reach"] and r["file"].parent.name != theme_dir(theme): continue
+        if kind and r["kind"] != kind: continue
+        if status and r["status"] != status: continue
+        if any(not any(squeeze(v) in body for v in w.split("|")) for w in words): continue
+        print(f"{r['no']} | {r['file'].parent.name} | {r['said'][0][0] if r['said'] else ''} | {r['status']}{' · ' + r['kind'] if r['kind'] else ''} | {r['head']}")
+
+
+def keep(home, rest):
+    no = int(opt(rest, "--to") or 0); rec = next((r for r in records(home) if r["no"] == no), None)
+    if not rec: sys.exit(f"keep: no record {no}")
+    text = " ".join(x[3] for x in rec["said"])
+    st, kd, tt = opt(rest, "--status"), opt(rest, "--kind"), opt(rest, "--title")
+    if st:
+        if st not in STATUSES: sys.exit("keep: status is settled, tentative or noted")
+        rec["status"] = st
+    if kd:
+        if kd not in KINDS: sys.exit("keep: kind is decision, fact, insight or todo")
+        rec["kind"] = kd
+    if tt:
+        if squeeze(tt) not in squeeze(text): sys.exit("keep: a title is the owner's own words from this record")
+        rec["head"] = tt.strip()
+    for nm in multi(rest, "--reach"):
+        add_name(home, nm)
+        if nm not in rec["reach"]: rec["reach"].append(nm)
+    rj, why = opt(rest, "--reject"), opt(rest, "--why")
+    if rj:
+        if squeeze(rj) not in squeeze(text): sys.exit("keep: --reject is words from this record")
+        if why and not any(squeeze(why) in squeeze(x[4]) for x in log_lines(home)): sys.exit("keep: --why is the owner's own words from the log")
+        rec["rejected"].append(f"- **Rejected ({now()})**: 「{rj}」" + (f" — 「{why}」" if why else ""))
+    put(home, rec); build_index(home); print(f"record {no} kept")
+
+
+def check(home):
+    bad = []; seen = {}
+    for r in records(home):
+        if r["no"] in seen: bad.append(f"{r['file']}: number {r['no']} is also in {seen[r['no']]}")
+        seen[r["no"]] = r["file"]
+        if not r["said"]: bad.append(f"record {r['no']}: no stamped Said line")
+        if r["kind"] and r["kind"] not in KINDS: bad.append(f"record {r['no']}: kind {r['kind']}")
+        if r["status"] not in STATUSES: bad.append(f"record {r['no']}: status {r['status']}")
+        if squeeze(r["head"].rstrip("… ").lstrip("… ")) not in squeeze(" ".join(x[3] for x in r["said"])): bad.append(f"record {r['no']}: the title is not the owner's words")
+    print("\n".join(bad) if bad else f"check: {len(seen)} record(s) well formed"); sys.exit(1 if bad else 0)
+
+
+GUIDE_B, GUIDE_E = "<!-- brain:begin -->", "<!-- brain:end -->"
+
+
+def setup(home, rest):
+    """Make a repository a brain in one run: this script in scripts/, the hooks in .claude/settings.json, brain/ with a
+    locale and a names list, the session guide on top of CLAUDE.md, a note for the owner, the brain skills copied into
+    .claude/skills. Autosave is always on. Safe to run again: it replaces its own files and block, nothing else."""
+    owner = (opt(rest, "--owner") or "").strip(); lang = (opt(rest, "--language") or "").strip()
+    cm = home / "CLAUDE.md"; old = cm.read_text(encoding="utf-8") if cm.exists() else ""
+    m = re.search(r"the brain of (.+?)\. ", old)
+    owner = owner or (m[1] if m else "")
+    if not owner: print("setup: a brain has one owner — ask for the owner's name, then run again with --owner \"<name>\""); sys.exit(2)
+    here = pathlib.Path(__file__).resolve().parent; done = []
+    sc = home / "scripts"; sc.mkdir(parents=True, exist_ok=True)
+    if (sc / "brain.py").resolve() != pathlib.Path(__file__).resolve(): shutil.copy2(__file__, sc / "brain.py"); done.append("scripts/brain.py")
+    b = home / "brain"; (b / "log").mkdir(parents=True, exist_ok=True)
+    loc = b / "locale.json"
+    if not loc.exists():
+        d = dict(DEFAULT_LOCALE); d["language"] = lang or "en"
+        loc.write_text(json.dumps(d, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        done.append("brain/locale.json (English defaults — rewrite the phrase lists in the owner's language before the first turn)")
+    if add_name.__name__ and not (b / "names.tsv").exists():
+        (b / "names.tsv").write_text("# name\tspelling\tkind (name | stt | renamed)\n", encoding="utf-8"); done.append("brain/names.tsv")
+    if not (home / "desk.md").exists(): (home / "desk.md").write_text("# Desk\n\n## Rules\n\n## Tasks\n", encoding="utf-8"); done.append("desk.md")
+    note = here.parent / "owner-note.md"
+    if note.exists() and not (b / "README.md").exists():
+        (b / "README.md").write_text(note.read_text(encoding="utf-8").replace("{owner}", owner), encoding="utf-8"); done.append("brain/README.md (translate it for the owner)")
+    P = '"$CLAUDE_PROJECT_DIR"'; py = f"python3 -I {P}/scripts/brain.py"
+    want = {"SessionStart": [f"{py} open {P}"], "UserPromptSubmit": [f"{py} hook {P}"], "Stop": [f"{py} land {P}", f"{py} autosave {P}"]}
+    sf = home / ".claude" / "settings.json"; sf.parent.mkdir(exist_ok=True)
+    cfg = json.loads(sf.read_text(encoding="utf-8")) if sf.exists() else {}
+    hooks = cfg.setdefault("hooks", {}); added = 0
+    for ev, cmds in want.items():
+        lst = hooks.setdefault(ev, []); have = {h.get("command") for g in lst for h in g.get("hooks", [])}
+        for c in cmds:
+            if c not in have: lst.append({"hooks": [{"type": "command", "command": c, "timeout": 60}]}); added += 1
+    if added: sf.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"); done.append(f".claude/settings.json (+{added} hook(s))")
+    guide = here.parent / "brain-guide.md"
+    if guide.exists():
+        if GUIDE_B in old and GUIDE_E in old: old = old[:old.index(GUIDE_B)] + old[old.index(GUIDE_E) + len(GUIDE_E):].lstrip("\n")
+        head = (f"> **This repository is the brain of {owner}. Every session's counterpart is {owner}** — \"the owner\" below means {owner}. "
+                f"Opening a session here always starts a brain session; no trigger phrase is needed.\n\n")
+        cm.write_text(f"{GUIDE_B}\n{head}{guide.read_text(encoding='utf-8').rstrip()}\n{GUIDE_E}\n" + ("\n" + old if old.strip() else ""), encoding="utf-8")
+        done.append("CLAUDE.md (brain guide on top)")
+    for sk in ("brain-init", "brain-save", "brain-query"):
+        src = here.parent.parent / sk
+        if src.is_dir() and src.resolve() != (home / ".claude" / "skills" / sk).resolve():
+            dst = home / ".claude" / "skills" / sk
+            if dst.exists(): shutil.rmtree(dst)
+            shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__")); done.append(f".claude/skills/{sk}")
+    gi = home / ".gitignore"; lines = gi.read_text(encoding="utf-8").splitlines() if gi.exists() else []
+    need = [x for x in ("brain/brain.fts5.db*", "brain/log/.state", "scripts/__pycache__/") if x not in lines]
+    if need: gi.write_text("\n".join(lines + need) + "\n", encoding="utf-8"); done.append(".gitignore")
+    print("setup: " + ("; ".join(done) if done else "already set up"))
+    print("next: 1) rewrite brain/locale.json phrase lists in the owner's language  2) commit and push once  3) tell the owner what is kept (brain/README.md)")
+
+
+def main():
+    a = sys.argv[1:]
+    if not a or a[0] in ("-h", "--help"): print(__doc__); return
+    cmd = a[0]
+    if cmd == "auto": auto(a[1] if len(a) > 1 else "", sys.stdin.read()); return
+    if len(a) < 2: print(__doc__); sys.exit(2)
+    home = pathlib.Path(a[1]); rest = a[2:]
+    if cmd == "setup": setup(home, rest); return
+    load_locale(home)
+    if cmd == "hook": hook(home, sys.stdin.read())
+    elif cmd == "land": land(home, sys.stdin.read())
+    elif cmd == "open": open_session(home)
+    elif cmd == "autosave": autosave(home)
+    elif cmd == "recall": print_recall(home, " ".join(rest))
+    elif cmd == "index": print(f"index: {build_index(home)} record(s)")
+    elif cmd == "find": find(home, rest)
+    elif cmd == "show":
+        recs = {r["no"]: r for r in records(home)}
+        for n in rest: print(render(recs[int(n)]) if n.isdigit() and int(n) in recs else f"(no record {n})")
+    elif cmd == "keep": keep(home, rest)
+    elif cmd == "title":
+        st = state(home); st["hint"] = {"title": rest[0] if rest else "", "kind": opt(rest, "--kind") or ""}; save_state(home, st); print("title: noted for this turn")
+    elif cmd == "name":
+        if not rest: sys.exit("name: <name> [<spelling> [stt|renamed|name]]")
+        kind = rest[2] if len(rest) > 2 else ("stt" if len(rest) > 1 else "name")
+        if kind not in ("name", "stt", "renamed"): sys.exit("name: kind is name, stt or renamed")
+        print("name: kept" if add_name(home, rest[0], rest[1] if len(rest) > 1 else None, kind) else "name: already there"); build_index(home)
+    elif cmd == "lexicon": print("\n".join(lexicon_lines(home)) or "(no names yet)")
+    elif cmd == "desk": desk(home, rest)
+    elif cmd == "forget": print("forget: done" if forget_last(home, rest[0] if rest else next((x[2] for x in reversed(log_lines(home))), "")) else "forget: nothing to take out")
+    elif cmd == "check": check(home)
+    else: print(__doc__); sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

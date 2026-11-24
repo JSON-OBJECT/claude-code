@@ -727,6 +727,7 @@ def auto(event, raw):
     been indexed (library-ingest) or that has interpretation/ — and steps aside when the repo wires these hooks itself."""
     import os, json
     home = pathlib.Path(os.environ.get("CLAUDE_PROJECT_DIR") or ".")
+    if (home / "brain").is_dir(): sys.exit(0)            # a brain repository is landed by the brain engine alone (docs/adr/0002)
     if not ((home / "library" / "library.fts5.db").exists() or (home / "interpretation").is_dir()): sys.exit(0)
     sf = home / ".claude" / "settings.json"
     if sf.exists() and "interpretation.py" in sf.read_text(encoding="utf-8", errors="ignore"): sys.exit(0)
