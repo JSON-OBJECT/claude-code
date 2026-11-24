@@ -20,6 +20,8 @@ Engine: `python3 -I scripts/brain.py` in the repository (`--help` for every comm
 | "put what I said earlier under …" / it did not land | `record . "<a stretch of what they said then>" --reach "<name>"` — never ask them to repeat it |
 | "from now on call that …" | `name . "<name>"`, then `keep . --to <no> --reach "<name>"` for the records it covers |
 | dictation wrote a name wrong | `name . "<name>" "<wrong spelling>" stt` |
+| "I never said that name, take it out" | `name . "<name>" "<that spelling>" drop` |
+| "when I bring up X, bring this back" | `desk . task "<their exact words>"` — open tasks return above every turn |
 | "it used to be X, now it's Y" | `name . "<Y>" "<X>" renamed` |
 | "I take that back, because …" | `keep . --to <no> --reject "<words in the record>" --why "<their reason, their words>"` |
 | a better title | `keep . --to <no> --title "<a stretch of the record's own words>"` |

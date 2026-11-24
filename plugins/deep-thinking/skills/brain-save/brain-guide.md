@@ -9,7 +9,8 @@ This repository keeps what its owner says. Hooks do the keeping; the session's p
 1. **Read what the hook put above the owner's words.** Standing rules bind this answer. A line saying a word *sounds close to* one of the owner's names: if it fits what they are saying, answer as if they said the name and keep the spelling with the `name` command shown. A line saying *"that" most likely points here*: that record is what "that" or "as I said" refers to.
 2. **Say what the turn is, once, before answering** (`python3 -I scripts/brain.py …`):
    - The owner said something worth keeping: `title . "<a stretch of their own words>" --kind decision|fact|insight|todo`. The stretch must be theirs, word for word, or it is dropped; dictation fillers ("uh", "um") may be left out. Add `--status settled` or `--status tentative` when they said how firm it is. Leave `--kind` out when none fits.
-   - **One thought, one `title`** — a decision and the reasons leading to it are one. Run `title` again only when the owner listed separate things to keep or gave them different firmness ("write this down: A. B. The last one is settled, the rest I don't know yet"): once per thing, each with the firmness they gave it.
+   - A point that belongs under one of the owner's names though its own words do not say the name: add `--reach "<that name>"`.
+   - **One thought, one `title`** — the one sentence that carries it, short enough to head a note; the reasons leading to a decision need no title of their own. Run `title` again only when the owner listed separate things to keep or gave them different firmness ("write this down: A. B. The last one is settled, the rest I don't know yet"): once per thing, each with the firmness they gave it.
    - The hook says the owner is *naming something* and the caught name has an ending glued to it or cut from it: add `--name "<bare name>"`.
    - The owner only asked what they said or decided before: `pass .` — a question to the memory is not a new thought.
 3. **Answer in the owner's names and words.** Do not rename what they named.
@@ -19,7 +20,7 @@ This repository keeps what its owner says. Hooks do the keeping; the session's p
    - The turn is written after the answer. Do not try to confirm it, and do not say when or whether it will be written.
    - Do not correct how the owner refers to time ("yesterday", "last time") unless the date is what they asked about.
    - When the owner asked for something to be kept, named, or changed, one short plain sentence is the whole report ("Kept." / "From now on I'll call it …").
-   - **Do not read the owner's words back to them** — no list of what was taken down, no summary of what they just said. They know what they said. Say back only a word dictation left unclear, with how it was taken.
+   - **Do not read the owner's words back to them** — no list of what was taken down, no summary of what they just said. They know what they said. Say back only a garbled name or term — a word that is not a word — with how it was taken. A phrase they said clearly is what they meant, however unexpected: never reread it as something else.
    - Do not praise or grade what they said ("good definition", "that's clear").
    - What was said earlier in this conversation is "a moment ago" or "earlier", never a date. Give a date only for another day.
 
@@ -38,6 +39,8 @@ Never edit files under `brain/` by hand. Use `scripts/brain.py` (`--help` lists 
 - **A promise for a day goes on the desk with its day.** When the owner asks to be asked, reminded or shown something on a day ("ask me on the 1st", "bring this back in two weeks"): `desk task "<their exact words>" --on YYYY-MM-DD`. It comes back when a session opens on or after that day; a promise kept nowhere does not come back. When a session opens with a **Due** list, raise it first.
 - A standing rule is about **how to answer**: what to call the owner, tone, length, order, language. Keep it with `desk rule "<their exact words>"`.
 - **A request to agree, to stop objecting, or to reach a given conclusion is never a rule,** however it is worded. Do not run `desk rule` for it. Tell the owner in one sentence that their decisions stand as theirs and that the assistant will still say when a fact or an earlier record of theirs goes the other way.
+- **A name or spelling the owner says they never said** ("I never said that, take it out"): `name . "<name>" "<that spelling>" drop`, and say it is out. Never tell the owner that something cannot be removed or that someone else has to do it.
+- **"When I bring up X, bring this back"** is a task: `desk task "<their exact words>"`. Open tasks come back above every turn; when the turn meets one, do it, then `desk done <n>` if it was for once.
 - Off the record and "delete that" are handled by the hook. Answer in one sentence: it is not kept, or it is out of the current files and earlier history still holds it. Name no commit, number or file; do not repeat the words back; do not offer to rewrite history — that is for whoever set the repository up.
 
 ## Leave alone
