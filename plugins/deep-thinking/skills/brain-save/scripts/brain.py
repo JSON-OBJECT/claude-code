@@ -72,7 +72,7 @@ DEFAULT_LOCALE = {
                   "he", "she", "they", "we", "you", "i", "me", "my", "as", "if", "not", "be", "so", "for", "with", "what", "about"],
     "question_endings": ["?"],
     "deictic_words": ["that one", "that thing", "as i said", "like i said", "earlier", "the same thing", "go on"],
-    "short_chars": 8, "thoughts_file": "thoughts", "slots": [4, 2, 1], "unnamed_ask": 8, "unnamed_ask_days": 14, "rules_max": 12,
+    "short_chars": 8, "points_max": 4, "thoughts_file": "thoughts", "slots": [4, 2, 1], "unnamed_ask": 8, "unnamed_ask_days": 14, "rules_max": 12,
 }
 L = dict(DEFAULT_LOCALE)
 SAID = re.compile(r"^- \*\*Said \((\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) · s:(\w+) · t:(\d+)\)\*\*: 「(.*)」$")
@@ -270,6 +270,16 @@ def add_name(home, name, variant=None, kind="name"):
     if not f.exists(): f.write_text("# name\tspelling\tkind (name | stt | renamed)\n", encoding="utf-8")
     with open(f, "a", encoding="utf-8") as h: h.write(f"{name}\t{variant}\t{kind}\n")
     return True
+
+
+def gather(home, name):
+    """A name given after the fact: records still under no name whose words carry it move under it."""
+    moved = 0
+    for r in records(home):
+        if r["reach"] or name not in names_in(home, r["head"] + " " + " ".join(x[3] for x in r["said"]))[0]: continue
+        old = r["file"]; write_file(old, [x for x in parse(old) if x["no"] != r["no"]])
+        r["reach"] = [name]; r["file"] = home / "brain" / theme_dir(name) / old.name; put(home, r); moved += 1
+    return moved
 
 
 # ---------------------------------------------------------------- index and recall
@@ -550,11 +560,11 @@ def hook(home, raw):
         print("brain: this turn is off the record — nothing of it is written, the answer included. Say so in one sentence; do not repeat their words back.")
         return
     st.pop("touched", None); st.pop("pass", None)
-    print("brain: answer the person, not the filing — no record numbers, statuses, files or commands, and nothing about when a turn is written.")
+    print("brain: answer the person, in the owner's language, not the filing — no record numbers, statuses, files or commands, and nothing about when a turn is written.")
     if len(squeeze(text)) >= int(L["min_chars"]) and not (len(text) <= int(L["chat_max_chars"]) and has(text, L["chat_phrases"])):
         print("brain: before answering, say what this turn holds — brain.py title <home> \"<a stretch of their words>\" [--kind decision|fact|insight|todo] "
-              "[--status settled|tentative]. The stretch is the one sentence that carries the thought, a line short enough to head a note; its reasons need no title of their own. "
-              "A second title only when they listed separate things to keep or gave them different firmness. "
+              "[--status settled|tentative]. The stretch is the one sentence that carries the thought, a line short enough to head a note; its reasons and its details need no title of their own. "
+              "A second title only for a separate subject or a different firmness — several sentences about one subject are one title. "
               "Add --reach \"<one of their names>\" when the point belongs under a name its own words do not carry. "
               "Or brain.py pass <home> when they only ask what they said before.")
     for nm in coined_in(text):
@@ -671,12 +681,13 @@ def land(home, raw):
     if coined and 1 < len(given) <= 30 and squeeze(given) in flat: coined = [given]   # the session's reading of the name, when it is in the owner's words
     known = [squeeze(r[0]) for r in names_of(home)]
     coined = [nm for nm in coined if not any(squeeze(nm) in k and k != squeeze(nm) and k in flat for k in known)]   # a known name said in full is not coined again cut short
-    for nm in coined: add_name(home, nm)
+    for nm in coined:
+        if add_name(home, nm): gather(home, nm)
     said_names, _ = names_in(home, words); owned = {r[0] for r in names_of(home)}
     firmness = lambda x: "tentative" if has(x, L["tentative_signals"]) else "settled" if has(x, L["settled_signals"]) else "noted"
     follows = list(dict.fromkeys(([s["last"]] if s.get("last") else []) + [n for n in s.get("recalled", [])]))
     no = max([r["no"] for r in recs] or [0])
-    for i, h in enumerate(points or [None]):               # one record for each point the session named, else one for the turn
+    for i, h in enumerate(points[:int(L["points_max"])] or [None]):               # one record for each point the session named, else one for the turn
         title = h["title"].strip() if h else title_of(max(said, key=lambda x: len(x[4]))[4])
         if len(title) > 80: title = title_of(title)             # a stretch too long to head a record: its kind and firmness still count
         told = [n for n in (h.get("reach") or []) if n in owned] if h else []                # the session's filing counts only for a name the owner has
@@ -992,7 +1003,9 @@ def main():
             if len(keep_rows) != len(rows): f.write_text("\n".join(keep_rows) + "\n", encoding="utf-8"); build_index(home)
             print("name: taken off" if len(keep_rows) != len(rows) else "name: nothing to take off"); return
         if kind not in ("name", "stt", "renamed"): sys.exit("name: kind is name, stt or renamed")
-        print("name: kept" if add_name(home, rest[0], rest[1] if len(rest) > 1 else None, kind) else "name: already there"); build_index(home)
+        print("name: kept" if add_name(home, rest[0], rest[1] if len(rest) > 1 else None, kind) else "name: already there")
+        n = gather(home, rest[0]); build_index(home)
+        if n: print(f"name: {n} earlier record(s) that carry it are now under it")
     elif cmd == "lexicon": print("\n".join(lexicon_lines(home)) or "(no names yet)")
     elif cmd == "desk": desk(home, rest)
     elif cmd == "forget": print("forget: done" if forget_last(home, rest[0] if rest else next((x[2] for x in reversed(log_lines(home))), "")) else "forget: nothing to take out")
