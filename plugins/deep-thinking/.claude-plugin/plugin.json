@@ -1,7 +1,7 @@
 {
   "name": "deep-thinking",
   "description": "Deep research, meeting notes, trend analysis, blog writing, local markdown grounding, one-command LLM Wiki vault initialization, vault health linting, answer saving, schedule indexing, journaling, five-lens source-traced explanation, long-form source library (canonical-text ingest and verbatim-quote query), and a hook-landed second brain of the reader's interpretations",
-  "version": "1.38.0",
+  "version": "1.38.1",
   "author": {
     "name": "Taehyeong Lee",
     "email": "jsonobject@gmail.com"
