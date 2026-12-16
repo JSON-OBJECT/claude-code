@@ -60,8 +60,6 @@ Standalone research, writing, and creative utilities — no vault required.
 | `/deep-thinking:translate-kr {article}` | Transcreate English IT articles into native Korean with terminology verification and anti-translation-artifact rules |
 | `/deep-thinking:blog-cover {title and concept}` | Generate anti-AI-looking blog cover image prompts for Gemini Nano Banana Pro with visual metaphors and title typography |
 | `/deep-thinking:blog {topic or draft}` | 16-year veteran IT tech blogger framework — fact-based, source-cited content with mandatory bullet point formatting and inline hyperlinks |
-| `/deep-thinking:writing-z-image-turbo-prompts {seed}` | Forge a Z-Image-Turbo (ZIT) photorealism prompt from any natural-language seed — outputs an sd-dynamic-prompts mustache template implementing the 90hex 11-slot doctrine (camera body + film stock + anti-AI 4-stack) |
-| `/deep-thinking:hidden-reality {idea or topic}` | Anti-optimization idea forge — suggests, verifies, or defends "Hidden Reality" software ideas against an 11-mechanism doctrine (imperfection, friction, anti-utility, defamiliarization, scale violation, etc.) with academic backbone (Tega Brain, 한병철, Shklovsky, Dunne & Raby) and a 2-week prototype scope |
 | `/deep-thinking:five-lens {subject}` | Explain an object, brand, person, concept, or event through five lenses — TL;DR, one-liner, encyclopedia, sharp insights, narrative and metaphor. Every cell draws from one source-paired fact ledger, and a final trace deletes any era, figure, or "first/only/never" claim the ledger cannot back. Also fires on its own when you ask for "five lenses" |
 | `/deep-thinking:library-ingest {source text}` | Ingest a long-form source (book, paper, report) into the library as canonical text — valid CommonMark under a Dublin Core metadata block, in the author's divisions — with a structure ledger and a passage-level search index. Seven steps with checkable completion criteria; per-work `rules.json` fixes what the normalizer misreads, and the source as received stays untouched in `raw/`. |
 | `/deep-thinking:library-query {question}` | Answer from the library's canonical texts with verbatim quotes anchored to file and line. Spelling bundles, whitespace-insensitive search (`--work`, `--not-work`), quote blocks, absence blocks for one work, the whole library, or the whole library except named works, and a checker (`library-quote-check.py`) that rejects altered quotes, loose anchors, and absence claims for a spelling the text has as typed. |
@@ -71,15 +69,6 @@ Standalone research, writing, and creative utilities — no vault required.
 | `/deep-thinking:brain-init` | Turn a private repository into a second brain for one owner — asks only their name and language, then installs the engine, the hooks, the session guide and the brain skills into the repository itself, so a cloud session with nothing but that repository attached keeps everything the owner says. Autosave is always on |
 | `/deep-thinking:brain-save` | Firm up what the hooks already landed, in the owner's own words only — settle or hedge a record, name a theme, keep a dictation spelling, take words back, make an earlier utterance a record without asking the owner to repeat it, keep a standing rule about how to be answered (never about what to conclude) |
 | `/deep-thinking:brain-query` | Bring back what the owner said or decided before, word for word with dates, and keep three things apart: the owner's words, an answer they accepted, and what the assistant only said |
-
-### Mood & Feel Skills
-
-These activate on their own when the request matches — no slash command needed.
-
-| Skill | Description |
-|-------|-------------|
-| `game-juice` | Build or polish browser UI that FEELS like a Japanese gacha/casual mobile game — damage numbers, hit impact, screen shake, springy buttons, combos. Treats juice as FEEDBACK (not decoration), enforces earned-juice restraint to avoid the generic AI-mass-produced feel, and orchestrates `impeccable` (visuals) + `gsap` skills (animation) with canon-anchored parameters |
-| `cozy-refuge` | Create content that feels like a warm refuge — lo-fi girl vibes, Ghibli-esque everyday peace, rainy-window rooms, ambience loops, cozy apocalypse (終末日常系) — in any medium (image prompts, web UI, video, soundscapes, copy). Three axioms (safety-abundance-softness fantasy / semi-permeable membrane / ma 間), six fully-specified modes, verified audio numbers (BPM · swing · LUFS), a 10-question QA gate, and anti-patterns blocking liminal-space drift, AI-slop clichés, and streak/obligation reinvention |
 
 ## Usage Examples
 
@@ -104,12 +93,6 @@ These activate on their own when the request matches — no slash command needed
 
 # Ground an answer in your local markdown archive
 /deep-thinking:ground What does my archive say about microservices failure modes?
-
-# Forge a Z-Image-Turbo photorealism prompt
-/deep-thinking:writing-z-image-turbo-prompts 30s woman in a rainy Seoul alley
-
-# Forge or verify a Hidden Reality (anti-optimization) software idea
-/deep-thinking:hidden-reality calendar app that deliberately wastes AI on aesthetic shock
 
 # Refactor a schedule file into a ground-truth index
 /deep-thinking:schedule schedules/schedule-2026-06.md --mode=refine
@@ -138,8 +121,6 @@ These activate on their own when the request matches — no slash command needed
 | `/deep-thinking:translate-kr` | Brave Search | - |
 | `/deep-thinking:blog-cover` | None | - |
 | `/deep-thinking:blog` | Time, Brave Search, Reddit | Fetch, Context7 |
-| `/deep-thinking:writing-z-image-turbo-prompts` | None | - |
-| `/deep-thinking:hidden-reality` | None | Brave Search (SCOUT mode for live 2025–2026 artifacts) |
 
 ### Quick MCP Setup
 
