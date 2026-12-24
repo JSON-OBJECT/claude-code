@@ -56,6 +56,7 @@ Standalone research, writing, and creative utilities — no vault required.
 | Skill | Description |
 |-------|-------------|
 | `/deep-thinking:pulse {topic}` | Trend radar scanning 5+ subreddits and 75+ posts to identify hot issues before deep research |
+| `/deep-thinking:best-stack {what you want to make}` | Propose and set up the best environment for your coding agent to build something on your own machine — core tool, agent access (CLI, MCP, skills), and a way for the agent to see its own result. Picks the newest combination someone independent has already finished with, checked against official pages. One pick, a runner-up, and what would change the answer; on request, a project skeleton with a small demo that tests the riskiest part |
 | `/deep-thinking:meeting-notes {transcript}` | Transform meeting transcripts into narrative-driven documentation with counterparty research and verified terminology |
 | `/deep-thinking:translate-kr {article}` | Transcreate English IT articles into native Korean with terminology verification and anti-translation-artifact rules |
 | `/deep-thinking:blog-cover {title and concept}` | Generate anti-AI-looking blog cover image prompts for Gemini Nano Banana Pro with visual metaphors and title typography |
@@ -79,6 +80,9 @@ Standalone research, writing, and creative utilities — no vault required.
 
 # Deep dive into a specific topic
 /deep-thinking:deep-research Claude Code plugin marketplace best practices
+
+# Find the best stack for a job, and prove it with a small demo
+/deep-thinking:best-stack a third-person 3D exploration game that opens from a link, with a demo
 
 # Process meeting transcript
 /deep-thinking:meeting-notes [paste transcript or provide file path]
@@ -118,6 +122,7 @@ Standalone research, writing, and creative utilities — no vault required.
 | `/deep-thinking:lint` | None | - |
 | `/deep-thinking:save-answer` | None | - |
 | `/deep-thinking:pulse` | Time, Brave Search, Reddit | - |
+| `/deep-thinking:best-stack` | None | Brave Search, Reddit, Fetch, Context7 (built-in web search otherwise) |
 | `/deep-thinking:meeting-notes` | Time, Brave Search | Context7, Fetch |
 | `/deep-thinking:translate-kr` | Brave Search | - |
 | `/deep-thinking:blog-cover` | None | - |

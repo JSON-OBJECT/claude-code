@@ -193,6 +193,23 @@ Scans 5-8 subreddits × 75+ posts to identify what's genuinely hot RIGHT NOW.
 
 ---
 
+#### `/deep-thinking:best-stack {what you want to make}` — Field Knowledge for Your Agent
+> **A capable model answers "what is best?" from memory. This one goes and asks the people using it today.**
+
+Finds the best current environment for your coding agent to build something on your own machine, and sets it up on request.
+
+| Feature | What It Does |
+|---------|--------------|
+| **Reddit First, Then Doubted** | Reads the feed before searching, digs threads to the bottom, and follows practitioners elsewhere when they are not on Reddit |
+| **Finished, Not Hyped** | Picks the newest combination independent people have already completed work with; newcomers go on a watch line |
+| **The Loop Closes** | Every tool is judged by whether the agent can write, run, see the result, and fix it alone |
+| **You Didn't Ask, But** | Up to three blind spots that change the plan, each with its answer |
+| **Proof on Request** | A project skeleton in one folder, with a demo of the riskiest part |
+
+**Use when:** you are about to start building and want today's answer. File the result with `/verdict` if you want to keep it.
+
+---
+
 #### `/deep-thinking:deep-research {topic}` — Forensic Tech Audit
 > **One-shot research that answers questions before you ask them.**
 
@@ -324,6 +341,7 @@ Default summarising keeps the narrative and drops the numbers. This does the opp
 | Skill | Required | Optional |
 |-------|----------|----------|
 | `/deep-thinking:pulse` | Time, Brave Search, Reddit | - |
+| `/deep-thinking:best-stack` | None | Brave Search, Reddit, Fetch, Context7 (built-in web search otherwise) |
 | `/deep-thinking:deep-research` | Time, Brave Search, Reddit | - |
 | `/deep-thinking:meeting-notes` | Time, Brave Search | Context7, Fetch |
 | `/deep-thinking:translate-kr` | Brave Search | - |
