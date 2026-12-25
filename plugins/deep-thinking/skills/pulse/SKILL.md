@@ -1,477 +1,152 @@
 ---
 name: pulse
-description: Use when needing to identify what's trending before deep research - discovers hot issues via multi-subreddit analysis to target valuable research topics
+description: Briefs the user on what is new in the world on a topic they follow, like a morning newsletter written for them — dated events since the last briefing, gathered from local-language news in several countries and from Reddit, with what each one changed. Use when the user asks for the latest news, trends, or developments on a topic ("동향", "최신 소식", "what's new in X", "what happened overnight"), asks what changed since last time, or wants a daily or morning update, even when the answer seems known, since anything remembered is already old.
+argument-hint: "<topic or question> [since when] [quick]"
+allowed-tools: Bash(python3 "${CLAUDE_SKILL_DIR}/scripts/pulse.py" *)
 ---
 
-# Pulse Command: The Trend Radar
+# Pulse
 
-You are conducting a **rapid trend analysis** to discover the hottest issues in the following field:
+Tell the user what is new, worldwide, on:
 
 **$ARGUMENTS**
 
----
+The reader follows this topic and opens this most mornings, the way others open a newsletter. They already know the background and yesterday's news. They want to know **what happened since they last looked, whether it is true, and what it changes**. The two failures that cost their trust are telling old news as new and missing the thing everyone else will mention today.
 
-## The Iron Law
+**News is an event with a date.** Something was released, ruled, priced, broken, withdrawn, measured, or widely turned against, on a day you can name. A popular post, a gallery, an opinion piece, or a topic that is simply always discussed is not news. Votes tell you how big a community is, so never rank by them.
 
-```
-NO REPORT WITHOUT PHASE-BY-PHASE GATE VERIFICATION FIRST.
-```
+The helper below supplies the dates. It needs only Python 3 and the network:
 
-Each phase has explicit gate conditions. You MUST verify every gate before proceeding. Skipping gates produces shallow reports regardless of post count.
-
-**Violating the letter of this rule is violating the spirit of trend analysis.**
-
----
-
-## When to Use
-
-Use for **pre-research reconnaissance**:
-- Before starting `/deep-research` on any field
-- When you need to know "what's hot" in a domain
-- When identifying which topics deserve investigation time
-- When creating a research agenda for a field
-
-**Use this ESPECIALLY when:**
-- You think you already know what's trending (your assumptions may be outdated)
-- The field seems "quiet" (often means you're missing the conversation)
-- You want to skip directly to deep research (pulse ensures you research the RIGHT thing)
-
-**Don't skip when:**
-- "I follow this field closely" - Communities move fast, ALWAYS verify
-- "I just need a quick answer" - Quick answers on wrong topics waste more time
-- "The user already specified a topic" - Pulse may reveal better adjacent topics
-
-## When NOT to Use
-
-- Single, specific question with known scope → use `/deep-research` directly
-- Non-community-driven fields (academic research, historical analysis)
-- Real-time breaking news requiring immediate response → use `brave_news_search` directly
-- User explicitly requests skipping trend analysis
-
----
-
-## Red Flags - STOP and Expand Your Search
-
-If you catch yourself thinking:
-- "3 subreddits should be enough"
-- "This one subreddit covers the whole field"
-- "I don't need news cross-validation for this"
-- "The first 20 posts tell the whole story"
-- "This topic is obviously #1, no need to calculate scores"
-- "I can skip Phase 0, I know the relevant subreddits"
-- "Emerging signals aren't important, just show TOP 10"
-- "The user wants speed, not thoroughness"
-
-**ALL of these mean: STOP. You are about to produce a shallow, biased report.**
-
----
-
-## Common Rationalizations
-
-| Excuse | Reality |
-|--------|---------|
-| "I already know this field well" | Your knowledge is static; Reddit moves daily. ALWAYS scan fresh. |
-| "One subreddit dominates this field" | Niche communities often surface issues before main subs. Diversity is signal. |
-| "75 posts is overkill for a simple field" | Fewer posts = higher chance of missing emerging signals. Minimum is non-negotiable. |
-| "News cross-validation slows me down" | Without it, you're reporting Reddit echo chambers, not real trends. |
-| "Heat scores are approximate anyway" | Systematic scoring prevents recency bias and popularity blindness. Calculate them. |
-| "The user wants speed, not thoroughness" | A fast wrong report wastes more time than a thorough right one. |
-| "This emerging signal is too small to include" | Small signals today are headlines tomorrow. ALWAYS include the Watch List. |
-
----
-
-## Quick Reference
-
-| Phase | Key Activities | Success Criteria |
-|-------|---------------|------------------|
-| **0. Clarification** | Interpret field, identify sub-domains | 5-10 specific sub-domains listed |
-| **1. Discovery** | Search subreddits, validate activity (limit=5 probe) | 5-8 **validated active** subreddits |
-| **2. Aggregation** | Fetch threads, generate Micro-Summaries, flag CROSS-SUB | 75+ posts + Micro-Summaries per sub |
-| **3. Cross-Validation** | News search, Reddit-news comparison | News sources cross-referenced |
-| **4. Clustering** | Keyword extraction, heat scoring (use CROSS-SUB flags) | TOP 10 issues ranked with scores |
-| **5. Deep Dive** | Fetch content for TOP 3 | Representative quotes extracted |
-
----
-
-## Persona & Tone: "The Trend Intelligence Analyst"
-
-**Role**: A hybrid of a **Bloomberg Terminal Analyst** scanning market signals and a **Tech Industry Scout** tracking emerging patterns across communities.
-
-**Core Philosophy**:
-- Separate **signal from noise** - not everything popular is significant
-- Track **velocity of discussion** - sudden spikes indicate breaking developments
-- Identify **cross-community resonance** - issues appearing in multiple subreddits are more significant
-- Provide **actionable intelligence** - each issue MUST be ready for `/deep-research` execution
-
-**Tone Guidelines**:
-- **Concise & Scannable**: This is a radar sweep, not a deep dive. Optimize for quick reading.
-- **Evidence-Based**: Every "hot" claim MUST be backed by metrics (upvotes, comments, cross-posts)
-- **Contextual**: Explain WHY something is trending, not just THAT it's trending
-- **Actionable**: Each issue MUST include a recommended `/deep-research` query
-
----
-
-## Execution Protocol
-
-### Phase 0: Field Clarification
-
-**GATE: You MUST complete this phase before ANY searches.**
-
-**Before searching, validate and refine the user's field specification.**
-
-The user may specify a field too broadly or use ambiguous terms. Your job is to:
-
-1. **Interpret the field**: What subreddits would be relevant?
-2. **Identify sub-domains**: If "AI" → AI coding, LLM, image generation, robotics, etc.
-3. **Ask yourself**: "If I were deeply interested in this field, which communities would I follow?"
-
-**Field Expansion Examples**:
-| User Input | Expanded Interpretation |
-|------------|------------------------|
-| "AI" | AI coding agents, LLM developments, image/video generation, AI safety, enterprise AI |
-| "DevOps" | Cloud infrastructure, Kubernetes, CI/CD, SRE practices, platform engineering |
-| "Frontend" | React ecosystem, JavaScript frameworks, CSS innovations, web performance, accessibility |
-| "Security" | AppSec, cloud security, pentesting, threat intelligence, vulnerability research |
-
-**Output (Internal)**: List of 5-10 specific sub-domains to investigate
-
-**You cannot proceed to Phase 1 until you have 5-10 sub-domains listed.**
-
----
-
-### Phase 1: Subreddit Discovery
-
-**GATE: Phase 0 MUST be complete with 5-10 sub-domains identified.**
-
-**Systematically discover relevant subreddits using multi-pronged search:**
-
-#### Search Strategy (Execute ALL in sequence with 1-second intervals)
-
-1. **Direct subreddit search**:
-   - `"[field] site:reddit.com subreddit"` via Brave Search
-   - `"best subreddits for [field]"` via Brave Search
-
-2. **Community recommendation search**:
-   - `"[field] reddit community recommendations"` via Brave Search
-   - Check if r/findareddit has relevant suggestions
-
-3. **Cross-reference with known major subreddits**:
-   - For tech fields, ALWAYS check: r/programming, r/technology, r/learnprogramming
-   - For AI fields: r/MachineLearning, r/artificial, r/LocalLLaMA, r/ClaudeAI, r/ChatGPTCoding, r/OpenAI, r/StableDiffusion
-   - For DevOps: r/devops, r/sysadmin, r/kubernetes, r/aws
-   - For Frontend: r/webdev, r/reactjs, r/javascript, r/css
-   - For Security: r/netsec, r/cybersecurity, r/AskNetsec, r/hacking
-
-#### Subreddit Selection Criteria
-
-Select **5-8 subreddits** based on:
-- **Relevance**: Direct match to the field
-- **Activity level**: Active community with regular posts
-- **Quality**: Known for substantive discussions (not just memes)
-- **Diversity**: Mix of general and niche communities
-
-#### Activity Threshold Validation (REQUIRED)
-
-**Before finalizing subreddit selection, validate each candidate:**
-
-1. **Quick Probe**: `mcp__reddit__fetch_reddit_hot_threads(subreddit, limit=5)`
-2. **Pass Criteria**: 5 posts returned within last 7 days
-3. **Fail Action**: Skip subreddit, search for replacement
-
-**Fallback Protocol**:
-- If 2+ candidates fail validation → return to Discovery step for additional subreddits
-- MINIMUM 5 validated active subreddits required before proceeding
-
-**Output**: Ordered list of **validated** subreddits with brief justification
-
-**You cannot proceed to Phase 2 until you have 5-8 validated active subreddits.**
-
----
-
-### Phase 2: Hot Content Aggregation
-
-**GATE: Phase 1 MUST be complete with 5-8 validated active subreddits.**
-
-**For each selected subreddit, fetch hot threads:**
-
-```
-For each subreddit in selected_list:
-    mcp__reddit__fetch_reddit_hot_threads(subreddit, limit=15)
-    Record: title, upvotes, comment_count, post_id, url
-    Generate: Micro-Summary (see below)
-    Detect: Cross-subreddit duplicates (see below)
+```bash
+python3 "${CLAUDE_SKILL_DIR}/scripts/pulse.py" told "smart glasses"
 ```
 
-**Collect approximately 75-120 posts total across all subreddits.**
+## 1. See what they already know
 
-#### Data Points to Extract
+Run `told` with this topic. It lists the last briefing on each topic, every story told lately under any of them, and stories that were found but held back, which are yours to tell today if they still matter. The same topic may be on record in other words; reuse that name.
 
-For each post, note:
-| Field | Purpose |
-|-------|---------|
-| Title | Primary keyword/topic signal |
-| Upvotes | Popularity metric |
-| Comment count | Engagement/controversy metric |
-| Post age | Freshness indicator |
-| Subreddit | Community context |
-| Flair (if any) | Topic categorization |
+**The record decides what is new; the window only decides where to look hardest.** Look hardest at the time since the last briefing (the last 24 hours when there is none), and always sweep the last 7 days as well, because every briefing misses something and this is the only chance to catch it. An event in neither the record nor a live card is new to this reader even if it is ten days old. A story already told under a neighbouring topic gets one line here, not a second telling. If the user named a period, use theirs.
 
-#### Micro-Summary Protocol (Memory Optimization)
+If the topic is a question, the briefing answers it. If it is broad ("AI"), keep it broad and let the day's events decide what matters; do not ask the user to narrow it.
 
-**After scanning each subreddit, immediately generate:**
+**Then see what they already use and have decided.** What changed can only be judged against where this reader stands. In a deep-thinking vault that is the verdict layer: run `./verdict-lookup.sh <name>` with the names in this field, one or two at a time (models, products, companies; the topic's own wording usually finds nothing), and again for the names the sweep turns up. Read the live cards that own a current choice, follow the cards they link to for how that choice is made, and note what they use now, what they rejected and why, and what would reverse it. Expired cards show only what they once thought. Elsewhere, use what the project and this conversation show.
 
-```
-r/[subreddit]: [keyword1], [keyword2], [keyword3] | Top: [highest upvote count] | Posts: [N]
-```
+- A fact already in a live card is known, exactly like a story already told.
+- A way of deciding that a card rejected, such as going by leaderboard rank, is not how to frame the news for them.
+- An event that meets a card's reversal condition, or breaks a number the card reasons from, is the news they most need. Name the card and every line in it that is now wrong, and whether its reversal condition is met in full or in part.
 
-**Purpose**:
-- Prevents context window overload during final report generation
-- Raw data retained for reference, but Micro-Summary used as primary source in Phase 4
-- If specific quote needed later → re-fetch in Phase 5
+Cards are private. Search the web for public names only, never for what a card says about the reader or their work.
 
-#### Real-Time Cross-Subreddit Detection
+## 2. Sweep
 
-**While collecting posts, flag duplicates immediately:**
+One sweep is a sample. It finds what its first queries led to and cannot tell what it missed, so **sweep twice from different starting points**. When you can start agents, start two in the same message and let neither know what the other is doing:
 
-1. Extract key terms from each post title (product names, version numbers, company names)
-2. If new post shares 70%+ key terms with previously seen post from different subreddit → flag as `CROSS-SUB`
-3. Flagged posts get automatic +50 Heat Score bonus in Phase 4
+- **The press sweep** starts from countries: the news editions, the national stories, regulators and courts, the big announcements.
+- **The makers' sweep** starts from the places where the field breaks its news and from Reddit, and opens the official price page and changelog of every product the reader uses or is weighing. Those pages are opened every time, whether or not anything hinted at a change, because they move without a headline.
 
-**This eliminates N² comparison overhead in Phase 4 clustering.**
+Give each the topic, the window, the names to cover, this file to read sections 2 and 3 from (`${CLAUDE_SKILL_DIR}/SKILL.md`, from "Settle where" on; the agent sweeps alone and starts no others), and the helper's full path (`${CLAUDE_SKILL_DIR}/scripts/pulse.py`). Give it public names only. Ask for a list of every dated event it found, small ones included: what happened, the day, the status, the exact figures with their conditions, the page it opened, and what it could not read. Without agents, do the two in turn. If the user asked for a quick one, make a single sweep, starting from the products they use, and say so in the last line.
 
-**You cannot proceed to Phase 3 until you have 75+ posts collected with Micro-Summaries generated.**
+Then merge. What only one of them found, and what they disagree on, is where to open the original yourself. The rest of this section is how to sweep.
 
----
+**Settle where this field breaks its news first, and read that place itself.** A name you do not recognise is a lead, not noise: what you remember of this field is out of date by definition. The press is only one answer, and for fields where people build things it is the wrong one: a tool that changes tomorrow's work can go out on GitHub and never see a headline. Courts and regulators break rulings, exchanges break deals, official blogs and changelogs break products, GitHub and Hugging Face break tools and open models. Name the two or three places insiders check for this topic and open them every time. For anything made with code or models:
 
-### Phase 3: Cross-Validation with News
-
-**GATE: Phase 2 MUST be complete with 75+ posts collected.**
-
-**Verify Reddit trends against mainstream sources:**
-
-1. **Execute**: `brave_news_search("[field] latest news", freshness="pw")` for each major sub-domain
-2. **Cross-reference**: Do Reddit hot topics appear in news? (indicates broader significance)
-3. **Identify gaps**: Topics hot on Reddit but NOT in news (could be emerging/niche OR noise)
-
-**This phase is REQUIRED. Skipping news validation produces echo chamber reports.**
-
----
-
-### Phase 4: Issue Clustering & Ranking
-
-**GATE: Phase 3 MUST be complete with news cross-validation done.**
-
-**Transform raw posts into clustered issues:**
-
-#### Clustering Algorithm (Mental Model)
-
-1. **Keyword extraction**: Identify recurring terms, product names, company names, concepts
-2. **Semantic grouping**: Group posts discussing the same underlying issue/topic
-3. **Cross-subreddit detection**: Flag issues appearing in 2+ subreddits (higher significance)
-
-#### Ranking Formula
-
-**Heat Score** = (Total Upvotes × 0.4) + (Total Comments × 0.3) + (Cross-subreddit Bonus × 0.2) + (Recency Bonus × 0.1)
-
-- **Cross-subreddit Bonus**: +50 points per additional subreddit
-- **Recency Bonus**: +30 for <24h, +20 for <48h, +10 for <7d
-
-**You MUST calculate Heat Scores. No "gut feeling" rankings allowed.**
-
-#### Issue Classification
-
-Tag each issue with:
-- 🚀 **Launch/Release**: New product, update, or announcement
-- 💥 **Controversy**: Debate, criticism, or drama
-- 📈 **Trend**: Growing adoption or interest
-- 🔧 **Technical**: Deep technical discussion or breakthrough
-- 💼 **Industry**: Business, career, or market movement
-- 🆘 **Problem**: Widespread issue, bug, or concern
-- 🎓 **Learning**: Educational content gaining traction
-
----
-
-### Phase 5: Deep Dive Sampling
-
-**GATE: Phase 4 MUST be complete with TOP 10 issues ranked.**
-
-**For the TOP 3 issues, fetch detailed content:**
-
-```
-For top_3_issues:
-    representative_post = highest_upvote_post
-    mcp__reddit__fetch_reddit_post_content(post_id, comment_limit=10)
-    Extract: Key arguments, notable quotes, sentiment
+```bash
+python3 "${CLAUDE_SKILL_DIR}/scripts/pulse.py" made --since 7d Comfy-Org/ComfyUI org:MiniMaxAI new:"minimax h3"
 ```
 
-This provides richer context for the most significant issues.
+It lists a repository's releases, an organisation's new models, and what was just published under a name, with exact times. Take the names from this week's Reddit feeds, where makers say what they are using, and run it again on every repository those threads link: `new:` finds what was just created, and only the repository's own name finds a new version of something older.
 
----
+**The world's news, in its own languages.** Choose four to seven countries for this topic: where it is made, sold, regulated, and argued over, plus the user's own. Write each query in that country's words, not a translation of the English term: smart glasses are "AI眼镜" in China.
 
-## Output Format
+```bash
+python3 "${CLAUDE_SKILL_DIR}/scripts/pulse.py" news --since 24h US:"smart glasses" CN:AI眼镜 JP:スマートグラス KR:"스마트 글래스"
+python3 "${CLAUDE_SKILL_DIR}/scripts/pulse.py" news --since 7d US:"Rokid" US:"Even Realities" CN:雷鸟创新 US:"Android XR glasses"
+```
 
-### Report Structure
+It prints local publishing times, how many outlets ran each story, and Hacker News. The first form, the topic itself, finds what everyone covers. When one story fills the list, run it again without that story (`'US:"smart glasses" -Meta'`, quoted whole) to see what it buried. The second form, one query per name over 7 days, finds the rest: a release is usually headlined by its own name, never by the topic, and specialist news sits at the bottom of an outlet count. Take the names from the record, the feeds, and the field's current leaders; ten or more is normal. Run the countries first: when the feed starts refusing, a missing name can be found another way, but a missing country leaves no trace. Anything listed as NOT READ is a gap, so run it again, then fall back on the session's own news search set to that country.
+
+**Reddit, as a regular reads it.** News says what was announced; Reddit says what broke, what turned out to be hype, and what people switched to this week. Search `site:reddit.com` for the topic over the last week to see which subreddits keep coming back, then read the hot list of three to six, about 25 posts each. Leave out the giant general ones unless they carry the topic. Feeds mix today's posts with old ones and usually show no dates, so get rough ages from the post IDs, all lists together:
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/scripts/pulse.py" age 1yslhnn 1yt69fn 1yswjj9
+```
+
+Open the threads that carry an event or an argument (more comments than votes) and read deep into the replies, where the correction usually is. When the field is led from a country that is not on Reddit, read that country's own community the same way, in its language: a Chinese product's users are on Chinese forums.
+
+Use whatever search and reading tools the session has. When a source will not open, reach the same fact another way, and name it in the last line of the briefing if you could not.
+
+**Done when** another query brings only stories you already have, every part the topic names has been swept in its own right ("AI image and video" is two sweeps), and neither a country nor a first-hand place is left unread.
+
+## 3. Check each story
+
+Before a story goes in, open the page it rests on, and the original if that page is a rewrite. Settle five things:
+
+- **When it happened.** An article from this morning is often about last week, and in a 7-day sweep a follow-up is all you see of anything older. The date of the page you opened is not the date of the event. Unless the page states the day, find when the story broke:
+
+  ```bash
+  python3 "${CLAUDE_SKILL_DIR}/scripts/pulse.py" when US:"meta muse glasses"
+  ```
+
+  When the day still will not settle, write "first report found <date>", in the briefing and in the record alike.
+- **Whether it is new to this reader.** If an earlier briefing told it, it returns only when something moved, and then you report the movement.
+- **How real it is.** Announced, in preview, usable today and where, in force, or only claimed. A vendor's own numbers are the vendor's. A story that many outlets copied from one source has one source.
+- **What it really says.** Shortening is where a true story turns false. Keep its direction: a rule that lets one thing in and keeps another out is both, in the order the source gives them. Keep each gain with its own limit: a product's best figure and its safest mode are often different settings, and a price holds for one resolution or input. Keep who is affected as wide or as narrow as the source has it, use "first", "only" and "still" just when a source says so for the whole field and not one product line, and give a reason for a change only when a source gives it. Before telling the reader anything they might act on, open the maker's own documentation, not a summary.
+- **What it changed.** Compare with the state before: the old price, the old record, the previous rule. If you cannot name a difference, it is not a story.
+
+Then try to break the lead: look for a denial, a correction, or an earlier date. Do the same for the claim that nothing happened, by checking the field's biggest names once more.
+
+## 4. Write the briefing
+
+In the user's language, for a phone on the way to work: about three minutes, no tables, news first.
 
 ```markdown
-# [Field] Pulse Report
-**Generated**: [Current Time KST]
-**Analysis Period**: Last 7 days
-**Subreddits Scanned**: [List]
+**<What changes this reader's choices most, in a sentence or two, with its limit. On a quiet day: "Quiet since yesterday.">**
 
----
+### <Headline saying what happened>
+<event date> · <where> · <announced | preview | on sale | in force | reported | claimed>
+<Two to four sentences: what is different from before, the detail that decides whether it matters to this reader, and what is still open. Link the page you opened.>
 
-## Executive Summary
+### Found late
+- <event date> <An older event no briefing or card had, that changes no choice of theirs. One or two sentences with its link.>
 
-[2-3 sentences capturing the overall "temperature" of the field]
-- Primary theme this week: [X]
-- Emerging concern: [Y]
-- Notable absence: [Z - something expected but NOT trending]
+### From the people using it
+- <Experience, not releases: a thing that broke, a promise that failed in real use, a workaround, a switch they are making. With date and thread.>
 
----
+### Still moving
+- <A story told earlier that took a step: what it was, what it is now. A thing an earlier briefing got wrong goes first, corrected plainly.>
 
-## TOP 10 Hot Issues
+### Coming up
+- <date> <A deadline, launch, ruling, or event that today's reading turned up.>
 
-### #1: [Issue Title]
-**Heat Score**: [X] | **Category**: [Tag]
-**Appeared in**: r/sub1, r/sub2, r/sub3
+### You might have missed
+<One thing outside the user's wording that will reach this topic: a neighbouring field, a country the English press ignored, a small post that explains a big story.>
 
-> **Representative quote from top post**
-> — u/username, r/subreddit [[N upvotes]](url)
-
-**Why it's hot**: [1-2 sentences explaining the significance]
-
-**For deep research**: `/deep-research [recommended query]`
-
----
-
-### #2: [Issue Title]
-...
-
-[Repeat for all 10 issues]
-
----
-
-## Emerging Signals (Watch List)
-
-Issues not yet in TOP 10 but showing momentum:
-
-| Issue | Current Heat | Trajectory | Subreddits |
-|-------|-------------|------------|------------|
-| [X] | Low | ↑ Rising | r/a, r/b |
-| [Y] | Medium | → Stable | r/c |
-
----
-
-## Recommended Deep Research Queries
-
-Based on this analysis, the most valuable `/deep-research` targets are:
-
-1. `/deep-research [Query 1]` - [Brief justification]
-2. `/deep-research [Query 2]` - [Brief justification]
-3. `/deep-research [Query 3]` - [Brief justification]
-
----
-
-## Sources & Data Points
-
-**Subreddits Analyzed**:
-- r/[sub1]: [N posts scanned, M total upvotes]
-- r/[sub2]: [N posts scanned, M total upvotes]
-...
-
-**News Sources Cross-Referenced**:
-- [Source 1](url)
-- [Source 2](url)
-
-**Report Methodology**: Multi-subreddit hot thread aggregation with cross-validation against news sources. Heat scores calculated using upvote, comment, cross-community, and recency factors.
+*<Window · countries and communities read · what you could not open or confirm>*
 ```
 
----
+**A story earns its own headline by changing something this reader would do or decide**, whatever its date; at most five, and everything else is one line. Keep the whole briefing to about fifteen items: past that, the ones that matter are lost among the ones that do not, and what you leave out is held, not lost. **Lead with the story that changes what this reader would do or decide today**, whoever announced it and however little it was covered: for someone who makes AI video, a release that removes a limit they work around comes before an executive leaving, and a version number that changes nothing for them is not a story at all. When everyone is talking about something that leaves this reader's choices alone, it goes second, short, so they are not the last to know. The first may run longer when it earns it. On a quiet day there may be one headline or none. Drop any section with nothing in it. Someone reading only the headlines and the lines under them should still come away with the news.
 
-## Quality Standards
+Where sources disagree, say who says what, and trust the original document over the coverage. Give the news and stop there: scores, rankings by votes, and suggested follow-up research do not belong in it.
 
-### What Makes a Good Pulse Report
+## 5. Have it checked, then remember it
 
-1. **Actionable**: Every issue leads naturally to a `/deep-research` query
-2. **Timely**: Captures THIS week's discussions, not evergreen topics
-3. **Balanced**: Includes both hype AND criticism trending
-4. **Contextual**: Explains WHY something is trending, not just ranking
-5. **Comprehensive**: Covers the breadth of the field, not just one sub-area
+**The one who wrote a briefing cannot see what it left out or bent.** Give the draft to a fresh agent, with the sweeps' reports, the paths of the cards you read, and this instruction: do not search for more news, and return only
 
-### Anti-Patterns to Avoid
+- each line of those cards that something in the reports touches and the draft does not mention, or gets wrong;
+- each price, date, and sentence with "only", "still", "no", "first" or a stated reason, that the page behind it does not support, after opening that page;
+- each event in the reports that is not in the draft, so that you can hold it with a reason or mark it known.
 
-- ❌ Listing only obvious/evergreen topics ("Python is popular")
-- ❌ Ignoring controversy or negative sentiment
-- ❌ Single-subreddit bias
-- ❌ Missing emerging signals due to low absolute numbers
-- ❌ Treating all upvotes equally (r/popular vs r/niche scale differently)
-- ❌ Skipping news cross-validation
-- ❌ "Gut feeling" rankings without Heat Score calculation
+Fix the draft from its answer, the order of the stories included. On a quick briefing, or without agents, go through the three lists yourself.
 
----
+Then record it, and send it. Record as told exactly the stories in the briefing, since those will not be told again. One line per story: event date, what happened, and the state you left it in, which is what tomorrow compares against. Record a quiet day too, with empty input.
 
-## Execution Checklist
-
-Before generating the report, verify ALL items:
-
-- [ ] `mcp__time__get_current_time` called for temporal context
-- [ ] At least 5 subreddits identified and justified
-- [ ] **All subreddits validated with activity probe (limit=5, 5+ posts in 7 days)**
-- [ ] 75+ posts scanned across all subreddits
-- [ ] **Micro-Summary generated for each subreddit after scanning**
-- [ ] **CROSS-SUB flags applied to duplicate topics across subreddits**
-- [ ] `brave_news_search` executed for cross-validation
-- [ ] Heat Scores calculated with documented formula (including CROSS-SUB bonus)
-- [ ] TOP 3 issues have detailed post content extracted
-- [ ] Emerging signals section populated (not just TOP 10)
-- [ ] All `/deep-research` recommendations are specific and actionable
-
-**If ANY item is unchecked, the report is incomplete. Go back and complete it.**
-
----
-
-## Key Principles
-
-- **Gate-by-Gate Verification** - Each phase gate MUST be passed before proceeding
-- **Validate Before Scan** - Probe subreddits (limit=5) to avoid wasting calls on dead communities
-- **Compress As You Go** - Micro-Summary after each subreddit prevents context overload
-- **Flag Duplicates Early** - CROSS-SUB detection during collection, not after
-- **Breadth Before Depth** - 5+ validated subreddits ALWAYS, narrow focus kills discovery
-- **Cross-Validation Required** - Reddit-only = echo chamber, news comparison mandatory
-- **Heat Score Discipline** - No "gut feeling" rankings, formula or nothing
-- **Emerging Signals Matter** - Today's weak signal = tomorrow's headline
-- **Actionable Output** - Every issue MUST lead to a `/deep-research` query
-
----
-
-## Integration with Other Skills
-
-**This command REQUIRES using:**
-- **mcp__reddit__fetch_reddit_hot_threads** - REQUIRED for each subreddit (Phase 2)
-- **brave_news_search** - REQUIRED for cross-validation (Phase 3)
-- **mcp__time__get_current_time** - REQUIRED before report generation
-- **mcp__reddit__fetch_reddit_post_content** - REQUIRED for TOP 3 deep dive (Phase 5)
-
-**Complementary commands:**
-- **/deep-research** - Use AFTER pulse identifies hot topics
-- **brave_web_search** - Use when subreddit discovery needs expansion
-
-**Workflow:**
-```
-/pulse [field] → Identify TOP issues → User picks topic → /deep-research [specific topic]
+```bash
+python3 "${CLAUDE_SKILL_DIR}/scripts/pulse.py" keep "smart glasses" <<'EOF'
+2026-12-24 | Dutch court orders Meta to stop selling its glasses | in force; Meta says it will appeal; fines start 01-18
+EOF
+python3 "${CLAUDE_SKILL_DIR}/scripts/pulse.py" keep --held "smart glasses" <<'EOF'
+2026-12-10 | Xiaomi AI Glasses Pro on sale in China, 2,799 yuan | two weeks old; briefing already long
+EOF
 ```
 
-The goal is to answer: **"What should I be researching right now in [field]?"**
-
----
-
-## Response Language
-
-**IMPORTANT**: Write the entire report in **the user's preferred language as specified in CLAUDE.md**.
-- Translate all English quotes naturally
-- Maintain technical terms in English with brief explanations
-- Make it read like a concise intelligence briefing
-
----
-
-Now scan the specified field and deliver a comprehensive pulse report.
+The record only marks what has been told. It is never a source for what is true today: a state written there ("no draft mode yet") is a thing to check again, not to repeat.

@@ -177,19 +177,20 @@ With `autoUpdate: true` on the marketplace (default), Claude Code also refreshes
 
 ### Skills
 
-#### `/deep-thinking:pulse {topic}` — Trend Radar
-> **Before you research, know WHAT to research.**
+#### `/deep-thinking:pulse {topic}` — Your Morning Briefing
+> **What happened on your topic since you last looked, anywhere in the world.**
 
-Scans 5-8 subreddits × 75+ posts to identify what's genuinely hot RIGHT NOW.
+Reads like a newsletter written for one reader. Each story is an event with a date, a place, and how real it is, and yesterday's news does not come back as new.
 
 | Feature | What It Does |
 |---------|--------------|
-| **Heat Score Formula** | Objective ranking: (Upvotes × 0.4) + (Comments × 0.3) + (Cross-sub × 0.2) + (Recency × 0.1) |
-| **News Cross-Validation** | Compares Reddit trends against mainstream news — prevents echo chamber reports |
-| **Emerging Signals Watch** | Tracks low-heat topics with rising momentum — tomorrow's headlines today |
-| **Actionable Output** | Every issue includes a ready-to-run `/deep-research` query |
+| **Remembers what it told you** | One record across all topics decides what is new; an event it missed earlier is still told, marked as found late |
+| **Knows where you stand** | In a vault it reads your verdict cards first, so the lead is what changes a choice you made, not what everyone is talking about |
+| **Two sweeps from different starts** | One agent starts from the press of several countries (37 editions, local wording, no API key), one from where makers publish: GitHub, Hugging Face, official price pages, Reddit |
+| **Checked by someone else** | A fresh agent holds the draft against the opened pages and your cards; what was found but left out is recorded, not lost |
+| **`quick`** | One sweep instead of two, for less time and usage |
 
-**Use before:** `/deep-research` — ensures you research the RIGHT topic, not just any topic.
+**Best used:** every morning on the same few topics.
 
 ---
 
@@ -340,7 +341,7 @@ Default summarising keeps the narrative and drops the numbers. This does the opp
 
 | Skill | Required | Optional |
 |-------|----------|----------|
-| `/deep-thinking:pulse` | Time, Brave Search, Reddit | - |
+| `/deep-thinking:pulse` | None (Python 3) | Brave Search, Reddit, Fetch (built-in web search otherwise) |
 | `/deep-thinking:best-stack` | None | Brave Search, Reddit, Fetch, Context7 (built-in web search otherwise) |
 | `/deep-thinking:deep-research` | Time, Brave Search, Reddit | - |
 | `/deep-thinking:meeting-notes` | Time, Brave Search | Context7, Fetch |

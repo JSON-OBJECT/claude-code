@@ -55,7 +55,7 @@ Standalone research, writing, and creative utilities — no vault required.
 
 | Skill | Description |
 |-------|-------------|
-| `/deep-thinking:pulse {topic}` | Trend radar scanning 5+ subreddits and 75+ posts to identify hot issues before deep research |
+| `/deep-thinking:pulse {topic}` | Morning briefing on a topic you follow: dated events since the last briefing, swept twice from different starts (local-language news in up to 37 countries; GitHub, Hugging Face, official price pages, Reddit), measured against your verdict cards, and checked by a fresh agent. Add `quick` for a single sweep. Remembers what it already told you, across topics, in `_pulse/told.jsonl` in a vault or `~/.local/share/pulse` elsewhere |
 | `/deep-thinking:best-stack {what you want to make}` | Propose and set up the best environment for your coding agent to build something on your own machine — core tool, agent access (CLI, MCP, skills), and a way for the agent to see its own result. Picks the newest combination someone independent has already finished with, checked against official pages. One pick, a runner-up, and what would change the answer; on request, a project skeleton with a small demo that tests the riskiest part |
 | `/deep-thinking:meeting-notes {transcript}` | Transform meeting transcripts into narrative-driven documentation with counterparty research and verified terminology |
 | `/deep-thinking:translate-kr {article}` | Transcreate English IT articles into native Korean with terminology verification and anti-translation-artifact rules |
@@ -75,8 +75,8 @@ Standalone research, writing, and creative utilities — no vault required.
 ## Usage Examples
 
 ```bash
-# Discover trending topics in a field
-/deep-thinking:pulse AI agents
+# What is new on a topic since the last briefing
+/deep-thinking:pulse smart glasses
 
 # Deep dive into a specific topic
 /deep-thinking:deep-research Claude Code plugin marketplace best practices
@@ -121,7 +121,7 @@ Standalone research, writing, and creative utilities — no vault required.
 | `/deep-thinking:deep-research` | Time, Brave Search, Reddit | - |
 | `/deep-thinking:lint` | None | - |
 | `/deep-thinking:save-answer` | None | - |
-| `/deep-thinking:pulse` | Time, Brave Search, Reddit | - |
+| `/deep-thinking:pulse` | None (Python 3) | Brave Search, Reddit, Fetch (built-in web search otherwise) |
 | `/deep-thinking:best-stack` | None | Brave Search, Reddit, Fetch, Context7 (built-in web search otherwise) |
 | `/deep-thinking:meeting-notes` | Time, Brave Search | Context7, Fetch |
 | `/deep-thinking:translate-kr` | Brave Search | - |
