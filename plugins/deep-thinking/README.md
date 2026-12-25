@@ -56,6 +56,7 @@ Standalone research, writing, and creative utilities — no vault required.
 | Skill | Description |
 |-------|-------------|
 | `/deep-thinking:pulse {topic}` | Morning briefing on a topic you follow: dated events since the last briefing, swept twice from different starts (local-language news in up to 37 countries; GitHub, Hugging Face, official price pages, Reddit), measured against your verdict cards, and checked by a fresh agent. Add `quick` for a single sweep. Remembers what it already told you, across topics, in `_pulse/told.jsonl` in a vault or `~/.local/share/pulse` elsewhere |
+| `/deep-thinking:apprentice {a question about a field you are new to}` | Coach you inside the conversation from outsider to judging a field for yourself. Answers first, with sources; asks where you will use it and teaches only what that needs; starts from what your own files show you already know; lets you find the pattern in your own cases; and asks for your call before its own when you bring the real thing. Keeps one progress note per topic in `~/.apprentice/`. Also fires on its own when you say you are new to a field and ask about it |
 | `/deep-thinking:best-stack {what you want to make}` | Propose and set up the best environment for your coding agent to build something on your own machine — core tool, agent access (CLI, MCP, skills), and a way for the agent to see its own result. Picks the newest combination someone independent has already finished with, checked against official pages. One pick, a runner-up, and what would change the answer; on request, a project skeleton with a small demo that tests the riskiest part |
 | `/deep-thinking:meeting-notes {transcript}` | Transform meeting transcripts into narrative-driven documentation with counterparty research and verified terminology |
 | `/deep-thinking:translate-kr {article}` | Transcreate English IT articles into native Korean with terminology verification and anti-translation-artifact rules |
@@ -80,6 +81,9 @@ Standalone research, writing, and creative utilities — no vault required.
 
 # Deep dive into a specific topic
 /deep-thinking:deep-research Claude Code plugin marketplace best practices
+
+# Learn a field you are new to, starting from a question
+/deep-thinking:apprentice I know nothing about coffee. Why are a long black and an americano separate on the menu?
 
 # Find the best stack for a job, and prove it with a small demo
 /deep-thinking:best-stack a third-person 3D exploration game that opens from a link, with a demo
@@ -122,6 +126,7 @@ Standalone research, writing, and creative utilities — no vault required.
 | `/deep-thinking:lint` | None | - |
 | `/deep-thinking:save-answer` | None | - |
 | `/deep-thinking:pulse` | None (Python 3) | Brave Search, Reddit, Fetch (built-in web search otherwise) |
+| `/deep-thinking:apprentice` | None | Brave Search, Fetch (built-in web search otherwise) |
 | `/deep-thinking:best-stack` | None | Brave Search, Reddit, Fetch, Context7 (built-in web search otherwise) |
 | `/deep-thinking:meeting-notes` | Time, Brave Search | Context7, Fetch |
 | `/deep-thinking:translate-kr` | Brave Search | - |

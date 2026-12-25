@@ -194,6 +194,24 @@ Reads like a newsletter written for one reader. Each story is an event with a da
 
 ---
 
+#### `/deep-thinking:apprentice {a question about a field you are new to}` — Learn by Judging Real Things
+> **A good explanation feels like learning. This one checks what you can do with it.**
+
+Coaches you inside the conversation, from outsider to being able to judge a field for yourself. Say you are new to something and ask; no lesson files are generated.
+
+| Feature | What It Does |
+|---------|--------------|
+| **Answer First** | Your question gets answered at once, with sources linked and anything unchecked said to be unchecked |
+| **Where Will You Use It?** | You pick an occasion, and the route covers only what that occasion needs, naming what it leaves out |
+| **Starts From You** | Looks in your own files for what you already tried, liked, and said, and never counts that as something it taught |
+| **You Find the Pattern** | Lays your own cases side by side and asks what divides them, instead of telling you |
+| **Your Call First** | Bring the real contract, image, or log, and it asks for your verdict before giving its own |
+| **Picks Up Next Time** | Keeps one progress note per topic in `~/.apprentice/` on that machine, and retests what you missed |
+
+**Use when:** you are new to a field and want to follow the talk, ask better questions, and spot what is off. Exercises can be skipped. It does not replace practice, or a practitioner's feedback.
+
+---
+
 #### `/deep-thinking:best-stack {what you want to make}` — Field Knowledge for Your Agent
 > **A capable model answers "what is best?" from memory. This one goes and asks the people using it today.**
 
@@ -342,6 +360,7 @@ Default summarising keeps the narrative and drops the numbers. This does the opp
 | Skill | Required | Optional |
 |-------|----------|----------|
 | `/deep-thinking:pulse` | None (Python 3) | Brave Search, Reddit, Fetch (built-in web search otherwise) |
+| `/deep-thinking:apprentice` | None | Brave Search, Fetch (built-in web search otherwise) |
 | `/deep-thinking:best-stack` | None | Brave Search, Reddit, Fetch, Context7 (built-in web search otherwise) |
 | `/deep-thinking:deep-research` | Time, Brave Search, Reddit | - |
 | `/deep-thinking:meeting-notes` | Time, Brave Search | Context7, Fetch |
